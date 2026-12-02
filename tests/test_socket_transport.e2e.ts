@@ -2,12 +2,26 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { chmod, lstat, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import type { SessionNotification } from "@agentclientprotocol/sdk";
 import { socketFixture } from "./helpers/socket-client.ts";
 
 const options = { timeout: 15000 };
+
+function messageChunks(updates: SessionNotification[]) {
+	return updates.map(({ sessionId, update }) => ({
+		sessionId,
+		kind: update.sessionUpdate,
+		text:
+			(update.sessionUpdate === "user_message_chunk" ||
+				update.sessionUpdate === "agent_message_chunk") &&
+			update.content.type === "text"
+				? update.content.text
+				: undefined,
+	}));
+}
 
 test(
 	"socket startup validates paths and permissions, preserves collisions, and releases storage",
@@ -122,7 +136,7 @@ test(
 			"string",
 		);
 		const session = await b.newSession();
-		await assert.rejects(b.load(session), /already attached/);
+		await assert.rejects(b.load(session), /requires PID_ACP_SESSIONS_DIR/);
 		b.close();
 		await host.wait("detached");
 		const next = await f.connect();
@@ -213,6 +227,102 @@ test(
 );
 
 test(
+	"same socket reloads after a failed prompt and after success without disturbing a sibling",
+	options,
+	async (t) => {
+		const f = await socketFixture(t);
+		const host = f.launch();
+		await host.wait("listening");
+		const client = await f.connect();
+		const a = await client.newSession();
+		const b = await client.newSession();
+
+		assert.equal((await client.prompt(a, "seed")).stopReason, "end_turn");
+		await client.waitForText("Answer: seed");
+		await assert.rejects(client.prompt(a, "fail-once"), {
+			code: -32603,
+			message: "Simulated provider failure.",
+		});
+
+		// Clear only the client's presentation, not the socket or server attachment.
+		client.updates.length = 0;
+		await client.load(a);
+		assert.deepEqual(messageChunks(client.updates), [
+			{ sessionId: a, kind: "user_message_chunk", text: "seed" },
+			{ sessionId: a, kind: "agent_message_chunk", text: "Answer: seed" },
+			{ sessionId: a, kind: "user_message_chunk", text: "fail-once" },
+		]);
+
+		const pending = client.prompt(a, "hold-next");
+		await host.wait("provider:hold-next");
+		await assert.rejects(client.load(a), {
+			code: -32000,
+			message: /pending prompt/,
+		});
+		host.send("release:hold-next");
+		assert.equal((await pending).stopReason, "end_turn");
+		await client.waitForText("Answer: hold-next");
+		assert.equal(client.text(), "Answer: seedAnswer: hold-next");
+
+		assert.equal((await client.prompt(b, "sibling")).stopReason, "end_turn");
+		await client.waitForText("Answer: sibling");
+		client.updates.length = 0;
+		await client.load(a);
+		assert.ok(client.updates.every(({ sessionId }) => sessionId === a));
+		assert.equal(client.text(), "Answer: seedAnswer: hold-next");
+
+		// An existing but mismatched cwd must not discard the current adapter.
+		await assert.rejects(
+			client.wire.agent.request("session/load", {
+				sessionId: a,
+				cwd: dirname(f.cwd),
+				mcpServers: [],
+			}),
+			/Saved conversation configuration/,
+		);
+		const before = client.updates.length;
+		assert.equal(
+			(await client.prompt(a, "after validation")).stopReason,
+			"end_turn",
+		);
+		await client.waitForText("Answer: after validation");
+		assert.equal(
+			(await client.prompt(b, "sibling again")).stopReason,
+			"end_turn",
+		);
+		await client.waitForText("Answer: sibling again");
+		assert.deepEqual(
+			messageChunks(client.updates.slice(before)).filter(
+				({ kind }) => kind === "agent_message_chunk",
+			),
+			[
+				{
+					sessionId: a,
+					kind: "agent_message_chunk",
+					text: "Answer: after validation",
+				},
+				{
+					sessionId: b,
+					kind: "agent_message_chunk",
+					text: "Answer: sibling again",
+				},
+			],
+		);
+		assert.deepEqual(
+			host.events.filter((event) => event.startsWith("provider:")),
+			[
+				"provider:seed",
+				"provider:fail-once",
+				"provider:hold-next",
+				"provider:sibling",
+				"provider:after validation",
+				"provider:sibling again",
+			],
+		);
+	},
+);
+
+test(
 	"disconnect preserves native work; interrupted replay rolls back; storage failure shuts down",
 	options,
 	async (t) => {
@@ -235,31 +345,19 @@ test(
 		assert.equal((await other).stopReason, "end_turn");
 		host.send("observe-submission");
 		await host.wait("submission-observed");
-		host.send("release:hold-persist");
-		await host.wait("submission:done");
-
 		const resumed = await f.connect();
 		await resumed.load(aId);
-		assert.deepEqual(
-			resumed.updates.map(({ sessionId, update }) => ({
-				sessionId,
-				kind: update.sessionUpdate,
-				text:
-					(update.sessionUpdate === "user_message_chunk" ||
-						update.sessionUpdate === "agent_message_chunk") &&
-					update.content.type === "text"
-						? update.content.text
-						: undefined,
-			})),
-			[
-				{ sessionId: aId, kind: "user_message_chunk", text: "hold-persist" },
-				{
-					sessionId: aId,
-					kind: "agent_message_chunk",
-					text: "Answer: hold-persist",
-				},
-			],
-		);
+		host.send("release:hold-persist");
+		await host.wait("submission:done");
+		await resumed.waitForText("Answer: hold-persist");
+		assert.deepEqual(messageChunks(resumed.updates), [
+			{ sessionId: aId, kind: "user_message_chunk", text: "hold-persist" },
+			{
+				sessionId: aId,
+				kind: "agent_message_chunk",
+				text: "Answer: hold-persist",
+			},
+		]);
 		assert.equal(
 			host.events.filter((event) => event === "provider:hold-persist").length,
 			1,
