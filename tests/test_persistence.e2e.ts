@@ -282,7 +282,7 @@ test("disk write failure fails both sessions, closes process, releases ownership
 		});
 });
 
-test("load admission rejects MCP, extra roots and duplicate loads while preserving independent attachments", {
+test("load admission rejects MCP and extra roots and allows reloading an attached ID", {
 	timeout: 15000,
 }, async (t) => {
 	const f = await persistenceFixture(t);
@@ -322,10 +322,7 @@ test("load admission rejects MCP, extra roots and duplicate loads while preservi
 		mcpServers: [],
 	});
 	assert.notEqual(sibling.sessionId, sessionId);
-	await assert.rejects(
-		next.request("session/load", { sessionId, cwd: f.cwd, mcpServers: [] }),
-		/already attached or opening/,
-	);
+	await next.request("session/load", { sessionId, cwd: f.cwd, mcpServers: [] });
 	assert.equal(
 		(await next.prompt("still attached", sessionId)).stopReason,
 		"end_turn",
