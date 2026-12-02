@@ -32,6 +32,10 @@ export class Adapter {
 	private readonly attachment = withCancel(context);
 	constructor(private readonly session: Session) {}
 
+	get hasPendingPrompts() {
+		return this.requests.size > 0;
+	}
+
 	private requireSession(id: string) {
 		if (this.closing || this.deliveryFailed || this.session.failed)
 			throw new RequestError(-32000, "Server is shutting down.");

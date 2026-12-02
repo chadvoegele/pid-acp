@@ -129,14 +129,22 @@ export class AcpServer {
 			request.mcpServers ?? [],
 			request.additionalDirectories,
 		);
+		const load = request.sessionId !== undefined;
 		const sessionId = request.sessionId ?? randomUUID();
-		if (this.attachments.has(sessionId))
+		const previous = this.attachments.get(sessionId);
+		if (previous?.kind === "opening" || (!load && previous))
 			throw new RequestError(
 				-32000,
-				"Session is already attached or opening. Use the attached session or wait for opening to finish.",
+				"Session is already opening. Wait for opening to finish.",
+			);
+		if (previous?.adapter.hasPendingPrompts)
+			throw new RequestError(
+				-32000,
+				"Session has a pending prompt. Wait for it to finish before loading.",
 			);
 		const slot: Opening = {
 			kind: "opening",
+			adapter: previous?.adapter,
 			settled: Promise.withResolvers<void>(),
 		};
 		this.attachments.set(sessionId, slot);
@@ -147,40 +155,36 @@ export class AcpServer {
 					"cwd must be an existing absolute directory.",
 				);
 			});
-			const candidate =
-				request.sessionId === undefined
-					? await this.runtime.createSession(request.cwd, sessionId)
-					: await this.runtime.loadSession(request.sessionId, request.cwd);
+			const candidate = !load
+				? await this.runtime.createSession(request.cwd, sessionId)
+				: await this.runtime.loadSession(sessionId, request.cwd);
 			const adapter = new Adapter(candidate);
 			slot.adapter = adapter;
+			// Validation succeeded. Retire the old watch before starting replay.
+			if (previous) await this.releaseAttachment(previous.adapter);
 			if (!this.closing && !this.runtime.failed)
-				await adapter.attach(
-					(update) => send(update, sessionId),
-					request.sessionId !== undefined,
-				);
+				await adapter.attach((update) => send(update, sessionId), load);
 			if (this.closing || this.runtime.failed)
 				throw new RequestError(-32000, "Server is shutting down.");
 			this.attachments.set(sessionId, { kind: "ready", adapter });
 			return candidate;
 		} catch (error) {
-			return await this.failOpening(
-				error,
-				request.sessionId !== undefined,
-				slot.adapter,
-			);
+			const replacement =
+				slot.adapter === previous?.adapter ? undefined : slot.adapter;
+			return await this.failOpening(error, load, replacement);
 		} finally {
-			if (this.attachments.get(sessionId) === slot)
-				this.attachments.delete(sessionId);
+			if (this.attachments.get(sessionId) === slot) {
+				// Validation failed; keep the old adapter available for use or detach.
+				if (previous && slot.adapter === previous.adapter)
+					this.attachments.set(sessionId, previous);
+				else this.attachments.delete(sessionId);
+			}
 			slot.settled.resolve();
 		}
 	}
-	private async failOpening(
-		error: unknown,
-		load = false,
-		adapter?: Adapter,
-	): Promise<never> {
+	private async releaseAttachment(adapter: Adapter) {
 		try {
-			await adapter?.close();
+			await adapter.close();
 		} catch {
 			this.rollbackFailed = true;
 			this.stopAdmission();
@@ -189,6 +193,13 @@ export class AcpServer {
 				"Could not release session storage. Close the server and inspect storage before retrying.",
 			);
 		}
+	}
+	private async failOpening(
+		error: unknown,
+		load: boolean,
+		adapter?: Adapter,
+	): Promise<never> {
+		if (adapter) await this.releaseAttachment(adapter);
 		if (this.runtime.failed)
 			throw new RequestError(
 				-32000,

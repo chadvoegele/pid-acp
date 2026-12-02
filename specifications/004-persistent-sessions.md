@@ -1,7 +1,7 @@
 +++
 status = "final"
 created = 2026-10-22
-last_update = 2026-11-24
+last_update = 2026-12-02
 +++
 
 # Persistent sessions with load replay and native Durable recovery
@@ -141,7 +141,11 @@ last-session selection API is provided.
 
 Require an absolute existing cwd resolving to the saved canonical path. MCP and
 additional workspace roots remain unsupported; reject nonempty lists. ACP load
-requests include an empty MCP servers list.
+requests include an empty MCP servers list. A connection may load an already
+attached ID again. Validate before replacing that attachment and replaying history.
+Reject an overlapping open or reload for the same ID, or a reload while that
+attachment has a pending ACP prompt. Native work does not block load. Other
+attachments are unaffected.
 
 Read the mapped conversation's saved metadata, agent and skills. Do not rediscover
 resources or call resume/wait/submit/abort during load. Unattached native work may
