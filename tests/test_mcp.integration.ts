@@ -78,11 +78,10 @@ async function setup(t: TestContext, servers: McpServer[]) {
 	registry.install(
 		createCodemodeExtension({
 			sandbox,
-			namespaces: mcp?.namespaces ?? [],
 			models: false,
 		}),
 	);
-	if (mcp) registry.install(mcp.extension);
+	if (mcp) registry.install(mcp);
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);

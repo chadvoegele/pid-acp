@@ -36,9 +36,7 @@ const registry = createRegistry();
 registry.install(
 	defineExtension({ name: "coding", tools: [createWriteTool()] }),
 );
-registry.install(
-	createCodemodeExtension({ sandbox, namespaces: [], models: false }),
-);
+registry.install(createCodemodeExtension({ sandbox, models: false }));
 const faux = fauxProvider();
 faux.setResponses([
 	fauxAssistantMessage(
@@ -122,10 +120,15 @@ await pair.server.start();
 await client.connect(pair.client);
 assert.ok(client.serverCapabilities?.tools);
 const discovered = await client.listTools();
+const namespace = {
+	name: mcpNamespace("fixture"),
+	description: "Fixture namespace",
+};
 const tools: ToolRegistration[] = discovered.map((tool) =>
 	defineTool({
 		name: createMcpToolName("fixture", tool.name, () => false),
 		description: "Fixture only",
+		namespace,
 		parameters: normalizeMcpInputSchema(tool.inputSchema),
 		structuredOutputSchema: { type: "object", additionalProperties: true },
 		callers: ["tools"],
@@ -145,17 +148,6 @@ const tools: ToolRegistration[] = discovered.map((tool) =>
 	}),
 );
 registry.install(defineExtension({ name: "mcp", tools }));
-// Public replacement supplies current namespace metadata without mutating an extension or replacing the sandbox.
-const ns = mcpNamespace("fixture");
-registry.install(
-	createCodemodeExtension({
-		sandbox,
-		namespaces: discovered.length
-			? [{ name: ns, prefix: `${ns}__`, description: "Fixture namespace" }]
-			: [],
-		models: false,
-	}),
-);
 assert.equal(
 	registry
 		.snapshot()

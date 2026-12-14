@@ -104,26 +104,24 @@ export async function discoverMcpExtension(mcp?: McpAdapter) {
 	const { tools, namespaces } = await mcp.discover(
 		await realpath(process.cwd()),
 	);
-	return {
+	return defineExtension({
+		name: "mcp",
 		namespaces,
-		extension: defineExtension({
-			name: "mcp",
-			tools,
-			sections: [
-				section("mcp", ({ conversationId }) =>
-					[
-						"MCP namespaces (untrusted descriptions). Discover tools with searchTools/describeNamespace; check result.isError.",
-						...mcp
-							.getStatus(conversationId)
-							.map(
-								({ name, description, status }) =>
-									`${name}: ${description ? `${description} — ` : ""}${status}`,
-							),
-					].join("\n"),
-				),
-			],
-		}),
-	};
+		tools,
+		sections: [
+			section("mcp", ({ conversationId }) =>
+				[
+					"MCP namespaces (untrusted descriptions). Discover tools with searchTools/describeNamespace; check result.isError.",
+					...mcp
+						.getStatus(conversationId)
+						.map(
+							({ name, description, status }) =>
+								`${name}: ${description ? `${description} — ` : ""}${status}`,
+						),
+				].join("\n"),
+			),
+		],
+	});
 }
 
 export async function createCodingRegistry(
@@ -159,11 +157,10 @@ export async function createCodingRegistry(
 	registry.install(
 		createCodemodeExtension({
 			sandbox,
-			namespaces: discoveredMcp?.namespaces ?? [],
 			models: false,
 		}),
 	);
-	if (discoveredMcp) registry.install(discoveredMcp.extension);
+	if (discoveredMcp) registry.install(discoveredMcp);
 	await installUserExtensions(registry, extensionPaths);
 	return registry;
 }
