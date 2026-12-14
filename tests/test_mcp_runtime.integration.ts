@@ -148,11 +148,16 @@ test("Runtime prepares current tools before native resume, load is presentation-
 			const section = args[1].registry.snapshot().extension("codemode")
 				?.sections?.[0];
 			assert.ok(section);
-			const tool = args[1].registry.snapshot().extension("mcp")?.tools?.[0];
-			assert.ok(tool);
+			const extension = args[1].registry.snapshot().extension("mcp");
+			const tool = extension?.tools?.[0];
+			assert.ok(extension && tool);
 			const rendered = section.render(
 				{
-					agent: { callable: [{ ...tool, deferred: false }] },
+					agent: {
+						callable: [{ ...tool, deferred: false }],
+						tools: [],
+						extensions: [extension],
+					},
 				} as unknown as Parameters<typeof section.render>[0],
 				context,
 			);

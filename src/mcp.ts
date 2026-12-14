@@ -4,6 +4,7 @@ import {
 	defineTool,
 	type ConversationId,
 	type ToolRegistration,
+	type ToolNamespace,
 	type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import {
@@ -27,6 +28,13 @@ import {
 	describeMcpTool,
 	type McpDescriptor,
 } from "./mcp-tools.js";
+
+function namespaceFor(server: McpServer): ToolNamespace {
+	return {
+		name: mcpNamespace(server.name),
+		description: server.config.description ?? `MCP server ${server.name}`,
+	};
+}
 
 function createUnavailableError(server: string, reason: string) {
 	return new Error(
@@ -55,11 +63,7 @@ type ServerState = {
 
 export type McpRegistration = {
 	readonly tools: readonly ToolRegistration[];
-	readonly namespaces: readonly {
-		name: string;
-		prefix: string;
-		description: string;
-	}[];
+	readonly namespaces: readonly ToolNamespace[];
 };
 
 export class McpAdapter {
@@ -104,11 +108,7 @@ export class McpAdapter {
 		}
 		return {
 			tools,
-			namespaces: this.configuration.servers.map((server) => ({
-				name: mcpNamespace(server.name),
-				prefix: `${mcpNamespace(server.name)}__`,
-				description: server.config.description ?? `MCP server ${server.name}`,
-			})),
+			namespaces: this.configuration.servers.map(namespaceFor),
 		};
 	}
 
@@ -160,6 +160,7 @@ export class McpAdapter {
 		descriptors: readonly McpDescriptor[],
 		taken: Map<string, string>,
 	) {
+		const namespace = namespaceFor(server);
 		return descriptors
 			.toSorted((a, b) => a.original.localeCompare(b.original))
 			.map((descriptor) => {
@@ -172,6 +173,7 @@ export class McpAdapter {
 				taken.set(name, identity);
 				return defineTool({
 					name,
+					namespace,
 					description: descriptor.description,
 					parameters: descriptor.parameters,
 					structuredOutputSchema: MCP_ENVELOPE_SCHEMA,
