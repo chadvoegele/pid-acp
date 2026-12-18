@@ -106,8 +106,8 @@ export class Runtime {
 					models: this.models,
 					registry,
 					settings: {
-						retry: { enabled: false },
-						stream: { maxRetries: 0 },
+						retry: { enabled: true, maxRetries: 2 },
+						stream: { maxRetries: 1 },
 						progress: {
 							partialIntervalMs: progressIntervalMs,
 							outputIntervalMs: progressIntervalMs,

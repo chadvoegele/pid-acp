@@ -14,6 +14,7 @@ const faux = fauxProvider({
 	tokensPerSecond: 100,
 	tokenSize: { min: 3, max: 3 },
 });
+let transientAttempts = 0;
 const respond: FauxResponseFactory = async (transcript, options) => {
 	const last = transcript.messages.at(-1);
 	if (last?.role === "toolResult") {
@@ -25,6 +26,14 @@ const respond: FauxResponseFactory = async (transcript, options) => {
 		return fauxAssistantMessage([fauxText(`The shell returned: ${output}`)]);
 	}
 	const input = JSON.stringify(last?.content ?? "");
+	if (input.includes("provider-transient")) {
+		if (++transientAttempts === 1)
+			return fauxAssistantMessage("partial", {
+				stopReason: "error",
+				errorMessage: "WebSocket closed 1012",
+			});
+		return fauxAssistantMessage(`Recovered on attempt ${transientAttempts}`);
+	}
 	if (input.includes("provider-error"))
 		return fauxAssistantMessage("", {
 			stopReason: "error",

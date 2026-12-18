@@ -338,8 +338,7 @@ for (const boundary of ["generation", "tool", "after-effect"] as const) {
 					message.role === "assistant" &&
 					JSON.stringify(message.content).includes("Recovered answer."),
 			),
-			boundary === "tool",
-			"An interrupted in-flight generation ends without retry; a recovered tool round can still generate its answer.",
+			true,
 		);
 		assert.ok(
 			output.every(
