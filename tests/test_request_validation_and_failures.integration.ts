@@ -78,6 +78,13 @@ test("explicit errors, creation races, overlap, provider failure and failed shel
 		);
 		await client.cancel(sessionId);
 		assert.equal((await blocked).stopReason, "cancelled");
+		assert.equal(
+			(await client.prompt("provider-transient", sessionId)).stopReason,
+			"end_turn",
+		);
+		await client.waitForAnswer((text) =>
+			text.includes("Recovered on attempt 2"),
+		);
 		await assert.rejects(client.prompt("provider-error", sessionId), {
 			code: -32603,
 			message: "Simulated provider failure. Try again later.",

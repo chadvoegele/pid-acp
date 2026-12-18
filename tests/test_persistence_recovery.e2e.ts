@@ -81,12 +81,7 @@ for (const boundary of ["generation", "tool", "after-effect"] as const) {
 			),
 			"missing",
 		);
-		if (boundary === "tool")
-			await waitFor(() =>
-				second.updates.some((update) =>
-					readText(update).includes("Recovered answer."),
-				),
-			);
+		await second.waitForAnswer((text) => text.includes("Recovered answer."));
 		const start = second.updates.length;
 		assert.equal(
 			(await second.prompt("context", sessionId)).stopReason,
@@ -122,8 +117,7 @@ for (const boundary of ["generation", "tool", "after-effect"] as const) {
 					message.role === "assistant" &&
 					JSON.stringify(message.content).includes("Recovered answer."),
 			),
-			boundary === "tool",
-			"An interrupted in-flight generation ends without retry; a recovered tool round can still generate its answer.",
+			true,
 		);
 		assert.ok(
 			second.updates
@@ -224,7 +218,9 @@ test("production restart settles A generation and C after-tool interruption whil
 	await waitFor(() => {
 		void readFile(join(f.sessions, "db", "main.jsonl"), "utf8").then(
 			(value) => {
-				committed = value.includes("Recovered answer.");
+				committed =
+					value.split("\n").filter((line) => line.includes("Recovered answer."))
+						.length >= sessions.length;
 			},
 		);
 		return committed;
@@ -234,9 +230,16 @@ test("production restart settles A generation and C after-tool interruption whil
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as { input: string; lastRole: string });
-	assert.deepEqual(recoveredRequests, [
-		{ input: commands[1], lastRole: "toolResult" },
-	]);
+	assert.deepEqual(
+		recoveredRequests.sort(
+			(a, b) => commands.indexOf(a.input) - commands.indexOf(b.input),
+		),
+		[
+			{ input: commands[0], lastRole: "user" },
+			{ input: commands[1], lastRole: "toolResult" },
+			{ input: commands[2], lastRole: "toolResult" },
+		],
+	);
 	assert.equal(await readFile(join(bCwd, "effect"), "utf8"), "effect");
 	assert.equal(await readFile(join(cCwd, "effect"), "utf8"), "file-effect");
 	const reader = await f.runtime();
@@ -247,13 +250,13 @@ test("production restart settles A generation and C after-tool interruption whil
 		const history = JSON.stringify(
 			(await saved.conversation.context(context)).messages,
 		);
-		assert.equal(history.includes("Recovered answer."), index === 1);
+		assert.equal(history.includes("Recovered answer."), true);
 		const live = await saved.harness.snapshot(
 			LiveDoc,
 			saved.conversation.id,
 			context,
 		);
-		if (index !== 1) assert.equal(live?.runFailure?.reason, "interrupted");
+		assert.equal(live?.runFailure, undefined);
 		assert.equal(
 			(await saved.conversation.context(context)).messages.filter(
 				(message) => message.role === "user",
