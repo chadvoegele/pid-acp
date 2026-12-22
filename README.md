@@ -20,6 +20,7 @@ PID_ACP_PROVIDERS=/provider.mts PID_ACP_MODEL=example-model node dist/main.js
 - User extensions
 - ACP v1 (`initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`)
 - Steering (`_session/steering`)
+- Session titles (`session_info_update`)
 - Tools (`bash`, `read`, `write`, `edit`)
 - Transport (stdio, Unix socket)
 
@@ -42,6 +43,8 @@ PID_ACP_PROVIDERS=/provider.mts PID_ACP_MODEL=example-model node dist/main.js
 | `PID_ACP_PROVIDER` | Default provider ID; optional with one provider. |
 | `PID_ACP_MODEL` | Default chat model ID registered by the selected provider. |
 | `PID_ACP_THINKING` | Model thinking level; defaults to `off`. |
+| `PID_ACP_TITLE_MODEL` | Session title model ID; unset or empty disables titles. |
+| `PID_ACP_TITLE_PROVIDER` | Session title provider ID; defaults to the chat provider. |
 | `PID_ACP_INSTRUCTIONS` | Global instructions file or JSON array of absolute files, loaded in order; empty disables it. |
 | `PID_ACP_SKILLS_DIR` | Global skills directory; empty disables it. |
 | `PID_ACP_MCP_CONFIG` | MCP config file; empty disables MCP. |
@@ -68,6 +71,17 @@ export default createProvider({
   // Add authentication if required.
 });
 ```
+
+### Session titles
+
+Titles are off by default. To enable them, name an inexpensive model from a loaded provider:
+
+```sh
+PID_ACP_PROVIDERS=/provider.mts PID_ACP_MODEL=example-model \
+PID_ACP_TITLE_MODEL=example-small-model node dist/main.js
+```
+
+On the first prompt containing a letter or digit, pid-acp asks the title model, without tools and with at most 2,000 characters of that prompt, for a 3–7 word title. The request runs beside the answer and is not added to the transcript. If it fails, times out after 30 seconds, or returns no usable text, the title is the prompt's first seven words. The title is saved with the session, kept once set, and sent as `session_info_update` to attached clients and after history on `session/load`. Closing the server before the title is saved leaves the session untitled until its next prompt.
 
 ### User extension sketch
 

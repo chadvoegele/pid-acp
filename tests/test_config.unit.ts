@@ -313,6 +313,52 @@ test("duplicate provider IDs use Pi AI replacement and count as one registered p
 	assert.equal(models.getModel("same", "old"), undefined);
 });
 
+test("title model is opt-in and resolves against the default or title provider", async (t) => {
+	const dir = await makeProviderDirectory(t);
+	const paths = [
+		await writeProvider(join(dir, "chat.mjs"), "chat", "large", "small"),
+		await writeProvider(join(dir, "cheap.mjs"), "cheap", "tiny"),
+	];
+	const launch = {
+		PID_ACP_PROVIDERS: JSON.stringify(paths),
+		PID_ACP_PROVIDER: "chat",
+		PID_ACP_MODEL: "large",
+	};
+	for (const value of [undefined, "", " "]) {
+		const config = readConfig({ ...launch, PID_ACP_TITLE_MODEL: value });
+		assert.equal(config.titleModelId, undefined);
+		assert.equal((await configureModels(config)).titleModel, undefined);
+	}
+	assert.deepEqual(
+		(
+			await configureModels(
+				readConfig({ ...launch, PID_ACP_TITLE_MODEL: "small" }),
+			)
+		).titleModel,
+		{ provider: "chat", modelId: "small" },
+	);
+	assert.deepEqual(
+		(
+			await configureModels(
+				readConfig({
+					...launch,
+					PID_ACP_TITLE_PROVIDER: "cheap",
+					PID_ACP_TITLE_MODEL: "tiny",
+				}),
+			)
+		).titleModel,
+		{ provider: "cheap", modelId: "tiny" },
+	);
+	for (const title of [
+		{ PID_ACP_TITLE_MODEL: "tiny" },
+		{ PID_ACP_TITLE_PROVIDER: "missing", PID_ACP_TITLE_MODEL: "small" },
+	])
+		await assert.rejects(
+			configureModels(readConfig({ ...launch, ...title })),
+			/PID_ACP_TITLE_MODEL is not registered/,
+		);
+});
+
 test("thinking defaults off and validates all supported levels", () => {
 	for (const value of [
 		undefined,

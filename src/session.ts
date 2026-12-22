@@ -1,4 +1,5 @@
 import type { Conversation, Harness } from "@earendil-works/pi-durable";
+import type { SessionTitles } from "./session-titles.js";
 
 // An attachment handle. Runtime, not this handle, owns native execution and resources.
 export class Session {
@@ -9,7 +10,11 @@ export class Session {
 		readonly conversation: Conversation,
 		readonly harness: Harness,
 		private readonly isFailed: () => boolean,
+		private readonly titles?: SessionTitles,
 	) {}
+	requestTitle(text: string) {
+		this.titles?.request(this.conversation, text);
+	}
 	get failed() {
 		return this.isFailed();
 	}

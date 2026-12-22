@@ -24,13 +24,21 @@ import type { McpAdapter } from "./mcp.js";
 import { SessionOpenError } from "./session-errors.js";
 import { installUserExtensions } from "./user-extensions.js";
 
+export type ConversationMetadata = {
+	sessionId: string;
+	skills: string;
+	title?: string;
+};
 export const ConversationDoc = defineDoc({
 	kind: "pid-acp.conversation",
 	version: 1,
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
-	initial: () => ({ sessionId: "", skills: "" }),
+	initial: (): ConversationMetadata => ({
+		sessionId: "",
+		skills: "",
+	}),
 	checkpointWhen: () => true,
 });
 export const MappingDoc = defineDoc({

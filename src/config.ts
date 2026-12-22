@@ -14,6 +14,8 @@ export interface Config {
 	readonly providerId: string | undefined;
 	readonly modelId: string;
 	readonly thinkingLevel: ModelThinkingLevel;
+	readonly titleProviderId?: string;
+	readonly titleModelId?: string;
 	readonly resources: ResourcePaths;
 	readonly sessionsDir?: string;
 	readonly socketPath?: string;
@@ -68,6 +70,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		providerId: env.PID_ACP_PROVIDER,
 		modelId: env.PID_ACP_MODEL,
 		thinkingLevel,
+		...(env.PID_ACP_TITLE_MODEL?.trim()
+			? {
+					titleModelId: env.PID_ACP_TITLE_MODEL,
+					titleProviderId: env.PID_ACP_TITLE_PROVIDER,
+				}
+			: {}),
 	};
 }
 
@@ -183,6 +191,8 @@ export async function configureModels({
 	providerPaths,
 	providerId,
 	modelId,
+	titleProviderId,
+	titleModelId,
 }: Config) {
 	const models = createModels();
 	// Provider modules are trusted executable code selected by the operator.
@@ -201,7 +211,28 @@ export async function configureModels({
 		}
 	}
 
-	return { models, model: resolveDefaultModel(models, providerId, modelId) };
+	const model = resolveDefaultModel(models, providerId, modelId);
+	return {
+		models,
+		model,
+		...(titleModelId === undefined
+			? {}
+			: {
+					titleModel: resolveTitleModel(
+						models,
+						titleProviderId ?? model.provider,
+						titleModelId,
+					),
+				}),
+	};
+}
+
+function resolveTitleModel(models: Models, provider: string, modelId: string) {
+	if (!models.getModel(provider, modelId))
+		throw new ModelConfigurationError(
+			"PID_ACP_TITLE_MODEL is not registered by the title provider. Set it to a chat model ID from PID_ACP_TITLE_PROVIDER, or from the default provider when that is unset.",
+		);
+	return { provider, modelId };
 }
 
 function resolveDefaultModel(

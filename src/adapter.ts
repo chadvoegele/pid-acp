@@ -9,9 +9,14 @@ import {
 	ConversationIdle,
 	LiveDoc,
 	type ConversationWatch,
+	type DocumentWatch,
 	type LiveState,
 	type Submission,
 } from "@earendil-works/pi-durable";
+import {
+	ConversationDoc,
+	type ConversationMetadata,
+} from "./conversation-resources.js";
 import { EventBridge, createHistoryUpdates } from "./events.js";
 import { logger } from "./logger.js";
 import type { Session } from "./session.js";
@@ -24,6 +29,8 @@ export class Adapter {
 	private closing = false;
 	private deliveryFailed = false;
 	private watch?: ConversationWatch;
+	private titleWatch?: DocumentWatch<ConversationMetadata>;
+	private title?: string;
 	private callback: Promise<void> = Promise.resolve();
 	private sending: Promise<void> = Promise.resolve();
 	// Only admission and explicit abort are ordered, never execution or delivery.
@@ -74,6 +81,17 @@ export class Adapter {
 				await notify(update);
 		}
 		await bridge.accept(watch.value, conversation);
+		const titles = await this.session.harness.watchDoc(
+			ConversationDoc,
+			conversation.id,
+			context,
+		);
+		this.titleWatch = titles;
+		await this.sendTitle(titles?.value.title, notify);
+		titles?.start(async (call) => {
+			if (call.kind === "value")
+				await this.sendTitle(call.value.title, notify).catch(() => {});
+		});
 		watch.start((call) => {
 			this.callback = this.deliver(call, bridge);
 			return this.callback;
@@ -95,14 +113,21 @@ export class Adapter {
 			void this.watch?.stop();
 		}
 	}
+	private async sendTitle(title: string | undefined, send: Sink) {
+		if (!title || title === this.title) return;
+		this.title = title;
+		await send({ sessionUpdate: "session_info_update", title });
+	}
 	private failDelivery() {
 		this.deliveryFailed = true;
 		this.attachment.cancel(new Error("Attachment stopped."));
 	}
 	private async stopWatch() {
 		const watch = this.watch;
+		const titles = this.titleWatch;
 		this.watch = undefined;
-		await watch?.stop();
+		this.titleWatch = undefined;
+		await Promise.all([watch?.stop(), titles?.stop()]);
 		await this.callback;
 	}
 
@@ -173,6 +198,7 @@ export class Adapter {
 					context,
 				);
 			});
+			this.session.requestTitle(content);
 			return await this.finishPrompt(submission, request);
 		} catch (error) {
 			this.failPrompt(error);

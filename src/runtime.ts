@@ -26,6 +26,7 @@ import { McpConfigurationError, type McpConfiguration } from "./mcp-config.js";
 import { loadResources, type ResourcePaths } from "./resources.js";
 import { Session } from "./session.js";
 import { SessionOpenError } from "./session-errors.js";
+import { SessionTitles, type TitleModel } from "./session-titles.js";
 import { openSessionStore, type SessionStore } from "./session-store.js";
 import { UserExtensionError } from "./user-extensions.js";
 
@@ -41,6 +42,7 @@ export class Runtime {
 	private harness!: Harness;
 	private sandbox?: CodemodeSandbox;
 	private mcp?: McpAdapter;
+	private titles?: SessionTitles;
 	private readonly environments = new Map<
 		ConversationId,
 		Promise<NodeExecutionEnv>
@@ -52,6 +54,7 @@ export class Runtime {
 		private readonly configuration: LaunchConfiguration,
 		private readonly store: SessionStore,
 		private readonly mcpConfiguration: McpConfiguration,
+		private readonly titleModel?: TitleModel,
 	) {}
 
 	static async open(
@@ -62,6 +65,7 @@ export class Runtime {
 		sessionsDir?: string,
 		mcpConfiguration: McpConfiguration = { servers: [], issues: [] },
 		extensionPaths: readonly string[] = [],
+		titleModel?: TitleModel,
 	) {
 		const runtime = new Runtime(
 			models,
@@ -72,6 +76,7 @@ export class Runtime {
 			}),
 			await openSessionStore(sessionsDir),
 			mcpConfiguration,
+			titleModel && Object.freeze({ ...titleModel }),
 		);
 		await runtime.initialize(extensionPaths);
 		return runtime;
@@ -122,6 +127,11 @@ export class Runtime {
 				context,
 			);
 			this.harness.resume();
+			this.titles = new SessionTitles(
+				this.harness,
+				this.models,
+				this.titleModel,
+			);
 		} catch (error) {
 			try {
 				await this.release(storage);
@@ -238,6 +248,7 @@ export class Runtime {
 			conversation,
 			this.harness,
 			() => this.failed,
+			this.titles,
 		);
 	}
 	private requireAvailable() {
@@ -265,6 +276,7 @@ export class Runtime {
 		this.stopped = true;
 		this.mcp?.stopAdmission();
 		const failures: unknown[] = [];
+		await this.titles?.close();
 		try {
 			if (this.harness) await this.harness.close(context);
 			else await untransferredStorage?.close(context);

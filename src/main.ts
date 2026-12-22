@@ -14,7 +14,7 @@ import { UserExtensionError } from "./user-extensions.js";
 
 try {
 	const config = readConfig();
-	const { models, model } = await configureModels(config);
+	const { models, model, titleModel } = await configureModels(config);
 	const runtime = await Runtime.open(
 		models,
 		model,
@@ -23,6 +23,7 @@ try {
 		config.sessionsDir,
 		await loadMcpConfig(config.mcpConfig),
 		config.extensionPaths,
+		titleModel,
 	);
 	if (config.socketPath === undefined) await serve(runtime);
 	else await serveSocket(runtime, config.socketPath);
