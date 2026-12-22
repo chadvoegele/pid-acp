@@ -113,6 +113,7 @@ export class SessionTitles {
 					},
 				],
 			},
+			// Omitting `reasoning` requests no thinking; chat turns keep their own level.
 			{
 				signal: AbortSignal.any([
 					this.lifetime.signal,

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { client, type SessionUpdate } from "@agentclientprotocol/sdk";
@@ -20,7 +22,7 @@ import { Runtime } from "../dist/runtime.js";
 import type { Session } from "../dist/session.js";
 import { fallbackTitle, parseTitle } from "../dist/session-titles.js";
 import { AcpServerFixture } from "./helpers/acp-server-fixture.ts";
-import { waitFor } from "./helpers/client.ts";
+import { startClient, waitFor } from "./helpers/client.ts";
 
 async function titleFixture(t: TestContext, enabled = true) {
 	const root = await mkdtemp(join(tmpdir(), "pid-titles-"));
@@ -180,6 +182,7 @@ test("first meaningful ACP prompt gets one generated title without delaying its 
 	assert.equal(user.content, input.slice(0, 2000));
 	assert.doesNotMatch(JSON.stringify(transcript), /"bash"|"codemode"/);
 	assert.ok(options?.signal);
+	assert.equal(options?.reasoning, undefined);
 	assert.ok(session);
 	assert.equal(await savedTitle(session), "Fix the Login Bug");
 	const { entries } = await session.conversation.context(context);
@@ -329,7 +332,7 @@ test("runtime close cancels unsaved generation so a later prompt can title the s
 	assert.deepEqual(titleUpdates(second.updates), ["Second Attempt"]);
 });
 
-test("titles are disabled without a configured title model", {
+test("titles are disabled when no title model is resolved", {
 	timeout: 5000,
 }, async (t) => {
 	const f = await titleFixture(t, false);
@@ -341,4 +344,73 @@ test("titles are disabled without a configured title model", {
 	assert.equal(f.titles.state.callCount, 0);
 	assert.equal(await savedTitle(session), undefined);
 	assert.deepEqual(titleUpdates(updates), []);
+});
+
+test("production titles default to the chat model with reasoning off", {
+	timeout: 15000,
+}, async (t) => {
+	const requests: {
+		messages: { role: string; content: unknown }[];
+		chat_template_kwargs: { enable_thinking: boolean };
+		reasoning_effort?: string;
+		tools?: unknown[];
+	}[] = [];
+	const server = createServer(async (req, res) => {
+		let body = "";
+		for await (const chunk of req) body += chunk;
+		const request = JSON.parse(body);
+		requests.push(request);
+		const title = JSON.stringify(request.messages).includes(
+			"descriptive title",
+		);
+		res.writeHead(200, { "Content-Type": "text/event-stream" });
+		for (const [delta, finish_reason] of [
+			[{ content: title ? "Default Model Title" : "42" }, null],
+			[{}, "stop"],
+		] as const)
+			res.write(
+				`data: ${JSON.stringify({ id: "test", choices: [{ index: 0, delta, finish_reason }] })}\n\n`,
+			);
+		res.end("data: [DONE]\n\n");
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	t.after(async () => {
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+	});
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const cwd = await mkdtemp(join(tmpdir(), "pid-titles-default-"));
+	t.after(() => rm(cwd, { recursive: true, force: true }));
+	const client = await startClient({
+		live: true,
+		cwd,
+		env: {
+			PID_ACP_PROVIDERS: resolve("tests/helpers/llama-qwen.ts"),
+			PID_ACP_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+			PID_ACP_MODEL: "scripted-qwen",
+			PID_ACP_API_KEY: "fake-key",
+			PID_ACP_THINKING: "medium",
+			PID_ACP_TITLE_MODEL: undefined,
+		},
+	});
+	t.after(() => client.close());
+	assert.equal(
+		(await client.prompt("What is the answer?")).stopReason,
+		"end_turn",
+	);
+	await waitFor(() => titleUpdates(client.updates).length === 1);
+	assert.deepEqual(titleUpdates(client.updates), ["Default Model Title"]);
+	assert.equal(requests.length, 2);
+	const isTitle = (request: (typeof requests)[number]) =>
+		JSON.stringify(request.messages).includes("descriptive title");
+	const chat = requests.find((request) => !isTitle(request));
+	const title = requests.find(isTitle);
+	assert.equal(chat?.chat_template_kwargs.enable_thinking, true);
+	assert.equal(chat?.reasoning_effort, "medium");
+	assert.equal(title?.chat_template_kwargs.enable_thinking, false);
+	assert.equal(title?.reasoning_effort, "none");
+	assert.equal(title?.tools, undefined);
+	assert.equal(client.stderr, "");
 });

@@ -15,7 +15,8 @@ export interface Config {
 	readonly modelId: string;
 	readonly thinkingLevel: ModelThinkingLevel;
 	readonly titleProviderId?: string;
-	readonly titleModelId?: string;
+	// Unset uses the chat model; false disables titles.
+	readonly titleModelId?: string | false;
 	readonly resources: ResourcePaths;
 	readonly sessionsDir?: string;
 	readonly socketPath?: string;
@@ -70,12 +71,24 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		providerId: env.PID_ACP_PROVIDER,
 		modelId: env.PID_ACP_MODEL,
 		thinkingLevel,
-		...(env.PID_ACP_TITLE_MODEL?.trim()
-			? {
-					titleModelId: env.PID_ACP_TITLE_MODEL,
-					titleProviderId: env.PID_ACP_TITLE_PROVIDER,
-				}
-			: {}),
+		...readTitleConfig(env),
+	};
+}
+
+function readTitleConfig(env: NodeJS.ProcessEnv) {
+	const modelId = env.PID_ACP_TITLE_MODEL;
+	if (modelId === undefined) {
+		if (env.PID_ACP_TITLE_PROVIDER !== undefined)
+			throw new ModelConfigurationError(
+				"Set PID_ACP_TITLE_MODEL when PID_ACP_TITLE_PROVIDER is set.",
+			);
+		return {};
+	}
+	if (!modelId.trim() || modelId.trim() === "off")
+		return { titleModelId: false as const };
+	return {
+		titleModelId: modelId,
+		titleProviderId: env.PID_ACP_TITLE_PROVIDER,
 	};
 }
 
@@ -215,15 +228,16 @@ export async function configureModels({
 	return {
 		models,
 		model,
-		...(titleModelId === undefined
-			? {}
-			: {
-					titleModel: resolveTitleModel(
-						models,
-						titleProviderId ?? model.provider,
-						titleModelId,
-					),
-				}),
+		titleModel:
+			titleModelId === false
+				? undefined
+				: titleModelId === undefined
+					? model
+					: resolveTitleModel(
+							models,
+							titleProviderId ?? model.provider,
+							titleModelId,
+						),
 	};
 }
 

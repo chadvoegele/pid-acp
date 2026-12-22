@@ -313,7 +313,7 @@ test("duplicate provider IDs use Pi AI replacement and count as one registered p
 	assert.equal(models.getModel("same", "old"), undefined);
 });
 
-test("title model is opt-in and resolves against the default or title provider", async (t) => {
+test("titles default to the chat model, can be disabled, and resolve explicit title providers", async (t) => {
 	const dir = await makeProviderDirectory(t);
 	const paths = [
 		await writeProvider(join(dir, "chat.mjs"), "chat", "large", "small"),
@@ -324,11 +324,23 @@ test("title model is opt-in and resolves against the default or title provider",
 		PID_ACP_PROVIDER: "chat",
 		PID_ACP_MODEL: "large",
 	};
-	for (const value of [undefined, "", " "]) {
-		const config = readConfig({ ...launch, PID_ACP_TITLE_MODEL: value });
-		assert.equal(config.titleModelId, undefined);
+	assert.deepEqual((await configureModels(readConfig(launch))).titleModel, {
+		provider: "chat",
+		modelId: "large",
+	});
+	for (const value of ["off", " off ", "", " "]) {
+		const config = readConfig({
+			...launch,
+			PID_ACP_TITLE_MODEL: value,
+			PID_ACP_TITLE_PROVIDER: "missing",
+		});
+		assert.equal(config.titleModelId, false);
 		assert.equal((await configureModels(config)).titleModel, undefined);
 	}
+	assert.throws(
+		() => readConfig({ ...launch, PID_ACP_TITLE_PROVIDER: "cheap" }),
+		/Set PID_ACP_TITLE_MODEL when PID_ACP_TITLE_PROVIDER is set/,
+	);
 	assert.deepEqual(
 		(
 			await configureModels(

@@ -45,7 +45,10 @@ export async function startClient({
 		[live ? "dist/main.js" : "tests/helpers/faux-server.ts"],
 		{
 			env: {
-				...(inheritPidAcpEnv ? process.env : fixtureEnvironment()),
+				...(inheritPidAcpEnv
+					? process.env
+					: // Scripted providers count requests; title tests opt back in.
+						{ ...fixtureEnvironment(), PID_ACP_TITLE_MODEL: "off" }),
 				PID_ACP_MCP_CONFIG: "",
 				PID_ACP_INSTRUCTIONS: "",
 				PID_ACP_SKILLS_DIR: "",
