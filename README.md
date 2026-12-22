@@ -72,18 +72,6 @@ export default createProvider({
 });
 ```
 
-### Session titles
-
-Titles are on by default and cost one extra background request per session to the chat model. To use an inexpensive model instead, or disable titles:
-
-```sh
-PID_ACP_TITLE_MODEL=example-small-model   # same provider as the chat model
-PID_ACP_TITLE_PROVIDER=other PID_ACP_TITLE_MODEL=other-small-model
-PID_ACP_TITLE_MODEL=off                   # or empty
-```
-
-On the first prompt containing a letter or digit, pid-acp asks the title model, without tools or reasoning and with at most 2,000 characters of that prompt, for a 3–7 word title. Chat turns keep `PID_ACP_THINKING`. The request runs beside the answer and is not added to the transcript. If it fails, times out after 30 seconds, or returns no usable text, the title is the prompt's first seven words. The title is saved with the session, kept once set, and sent as `session_info_update` to attached clients and after history on `session/load`. Closing the server before the title is saved leaves the session untitled until its next prompt.
-
 ### User extension sketch
 
 Set `PID_ACP_EXTENSIONS='["/absolute/path/to/todo.mts"]'`.
