@@ -27,6 +27,7 @@ test("configuration requires a provider config and a literal model ID", () => {
 		providerId: undefined,
 		modelId: "faux-1",
 		thinkingLevel: "off",
+		titlesEnabled: true,
 		extensionPaths: [],
 		mcpConfig: {
 			path: join(homedir(), ".pi", "agent", "mcp.json"),
@@ -313,7 +314,7 @@ test("duplicate provider IDs use Pi AI replacement and count as one registered p
 	assert.equal(models.getModel("same", "old"), undefined);
 });
 
-test("titles default to the chat model, can be disabled, and resolve explicit title providers", async (t) => {
+test("titles are enabled by default with the chat model and resolve explicit title models", async (t) => {
 	const dir = await makeProviderDirectory(t);
 	const paths = [
 		await writeProvider(join(dir, "chat.mjs"), "chat", "large", "small"),
@@ -328,15 +329,33 @@ test("titles default to the chat model, can be disabled, and resolve explicit ti
 		provider: "chat",
 		modelId: "large",
 	});
-	for (const value of ["off", " off ", "", " "]) {
-		const config = readConfig({
-			...launch,
-			PID_ACP_TITLE_MODEL: value,
-			PID_ACP_TITLE_PROVIDER: "missing",
-		});
-		assert.equal(config.titleModelId, false);
-		assert.equal((await configureModels(config)).titleModel, undefined);
-	}
+	assert.equal(readConfig(launch).titlesEnabled, true);
+	assert.equal(
+		readConfig({ ...launch, PID_ACP_TITLES_ENABLED: "true" }).titlesEnabled,
+		true,
+	);
+	const disabled = readConfig({
+		...launch,
+		PID_ACP_TITLES_ENABLED: "false",
+		PID_ACP_TITLE_PROVIDER: "missing",
+		PID_ACP_TITLE_MODEL: "missing",
+	});
+	assert.equal(disabled.titlesEnabled, false);
+	assert.equal((await configureModels(disabled)).titleModel, undefined);
+	for (const value of ["", "off", "0", "TRUE", " false"])
+		assert.throws(
+			() => readConfig({ ...launch, PID_ACP_TITLES_ENABLED: value }),
+			/PID_ACP_TITLES_ENABLED must be true or false/,
+		);
+	for (const value of ["", " "])
+		assert.throws(
+			() => readConfig({ ...launch, PID_ACP_TITLE_MODEL: value }),
+			/Set PID_ACP_TITLE_MODEL to a literal model ID/,
+		);
+	await assert.rejects(
+		configureModels(readConfig({ ...launch, PID_ACP_TITLE_MODEL: "off" })),
+		/PID_ACP_TITLE_MODEL is not registered/,
+	);
 	assert.throws(
 		() => readConfig({ ...launch, PID_ACP_TITLE_PROVIDER: "cheap" }),
 		/Set PID_ACP_TITLE_MODEL when PID_ACP_TITLE_PROVIDER is set/,

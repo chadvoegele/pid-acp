@@ -48,7 +48,7 @@ export async function startClient({
 				...(inheritPidAcpEnv
 					? process.env
 					: // Scripted providers count requests; title tests opt back in.
-						{ ...fixtureEnvironment(), PID_ACP_TITLE_MODEL: "off" }),
+						{ ...fixtureEnvironment(), PID_ACP_TITLES_ENABLED: "false" }),
 				PID_ACP_MCP_CONFIG: "",
 				PID_ACP_INSTRUCTIONS: "",
 				PID_ACP_SKILLS_DIR: "",

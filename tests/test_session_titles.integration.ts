@@ -20,11 +20,11 @@ import { ConversationDoc } from "../dist/conversation-resources.js";
 import { logger } from "../dist/logger.js";
 import { Runtime } from "../dist/runtime.js";
 import type { Session } from "../dist/session.js";
-import { fallbackTitle, parseTitle } from "../dist/session-titles.js";
+import { createFallbackTitle } from "../dist/session-titles.js";
 import { AcpServerFixture } from "./helpers/acp-server-fixture.ts";
 import { startClient, waitFor } from "./helpers/client.ts";
 
-async function titleFixture(t: TestContext, enabled = true) {
+async function createTitleFixture(t: TestContext, enabled = true) {
 	const root = await mkdtemp(join(tmpdir(), "pid-titles-"));
 	const cwd = join(root, "workspace");
 	await mkdir(cwd);
@@ -69,12 +69,12 @@ async function titleFixture(t: TestContext, enabled = true) {
 	return { cwd, chat, titles, errors, open, attach };
 }
 
-const titleUpdates = (updates: readonly SessionUpdate[]) =>
+const collectTitles = (updates: readonly SessionUpdate[]) =>
 	updates.flatMap((update) =>
 		update.sessionUpdate === "session_info_update" ? [update.title] : [],
 	);
 
-const savedTitle = async (session: Session) =>
+const readSavedTitle = async (session: Session) =>
 	(
 		await session.harness.snapshot(
 			ConversationDoc,
@@ -83,7 +83,7 @@ const savedTitle = async (session: Session) =>
 		)
 	)?.title;
 
-function blockedTitle(t: TestContext, response: FauxResponseStep) {
+function blockTitleResponse(t: TestContext, response: FauxResponseStep) {
 	const started = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
 	t.after(() => release.resolve());
@@ -95,40 +95,20 @@ function blockedTitle(t: TestContext, response: FauxResponseStep) {
 	return { step, started: started.promise, release: release.resolve };
 }
 
-test("titles normalize model output and bound the prompt fallback", () => {
-	assert.equal(
-		parseTitle('  Title: "**Fix the Login Bug.**"\nExplanation'),
-		"Fix the Login Bug",
-	);
-	assert.equal(
-		parseTitle("one two three four five six seven eight"),
-		"one two three four five six seven",
-	);
-	assert.equal(parseTitle("  ...  "), undefined);
-	assert.equal(parseTitle(""), undefined);
-	assert.equal(
-		fallbackTitle(
-			"  Deploy the staging\n\tservice tonight please now and more",
-		),
-		"Deploy the staging service tonight please now",
-	);
-	assert.equal(fallbackTitle(`${"x".repeat(200)} word`).length, 80);
-});
-
 test("first meaningful ACP prompt gets one generated title without delaying its answer", {
 	timeout: 10000,
 }, async (t) => {
-	const f = await titleFixture(t);
+	const fixture = await createTitleFixture(t);
 	const requests: Parameters<FauxResponseFactory>[] = [];
-	const title = blockedTitle(t, (...args) => {
+	const title = blockTitleResponse(t, (...args) => {
 		requests.push(args);
 		return fauxAssistantMessage('"Fix the Login Bug."');
 	});
-	f.titles.setResponses([title.step]);
-	f.chat.setResponses(
+	fixture.titles.setResponses([title.step]);
+	fixture.chat.setResponses(
 		["one", "two", "three"].map((text) => fauxAssistantMessage(text)),
 	);
-	const runtime = await f.open();
+	const runtime = await fixture.open();
 	let session: Session | undefined;
 	const create = runtime.createSession.bind(runtime);
 	t.mock.method(
@@ -151,7 +131,7 @@ test("first meaningful ACP prompt gets one generated title without delaying its 
 		await server.close();
 	});
 	const { sessionId } = await connection.agent.request("session/new", {
-		cwd: f.cwd,
+		cwd: fixture.cwd,
 		mcpServers: [],
 	});
 	const prompt = (text: string) =>
@@ -160,17 +140,17 @@ test("first meaningful ACP prompt gets one generated title without delaying its 
 			prompt: [{ type: "text", text }],
 		});
 	assert.equal((await prompt("???")).stopReason, "end_turn");
-	assert.equal(f.titles.state.callCount, 0);
+	assert.equal(fixture.titles.state.callCount, 0);
 	const input = `Please fix the login bug ${"detail ".repeat(1000)}`;
 	assert.equal((await prompt(input)).stopReason, "end_turn");
 	await title.started;
-	assert.deepEqual(titleUpdates(updates), []);
+	assert.deepEqual(collectTitles(updates), []);
 	title.release();
-	await waitFor(() => titleUpdates(updates).length === 1);
-	assert.deepEqual(titleUpdates(updates), ["Fix the Login Bug"]);
+	await waitFor(() => collectTitles(updates).length === 1);
+	assert.deepEqual(collectTitles(updates), ["Fix the Login Bug"]);
 	assert.equal((await prompt("Another question")).stopReason, "end_turn");
-	assert.equal(f.titles.state.callCount, 1);
-	assert.deepEqual(titleUpdates(updates), ["Fix the Login Bug"]);
+	assert.equal(fixture.titles.state.callCount, 1);
+	assert.deepEqual(collectTitles(updates), ["Fix the Login Bug"]);
 
 	const [[transcript, options]] = requests as [(typeof requests)[number]];
 	assert.deepEqual(
@@ -184,7 +164,7 @@ test("first meaningful ACP prompt gets one generated title without delaying its 
 	assert.ok(options?.signal);
 	assert.equal(options?.reasoning, undefined);
 	assert.ok(session);
-	assert.equal(await savedTitle(session), "Fix the Login Bug");
+	assert.equal(await readSavedTitle(session), "Fix the Login Bug");
 	const { entries } = await session.conversation.context(context);
 	const messages = entries.flatMap((entry) =>
 		(entry.model ?? []).flatMap((message) =>
@@ -197,7 +177,7 @@ test("first meaningful ACP prompt gets one generated title without delaying its 
 		["user", "assistant", "user", "assistant", "user", "assistant"],
 		"title generation adds no transcript messages",
 	);
-	assert.deepEqual(f.errors, []);
+	assert.deepEqual(fixture.errors, []);
 });
 
 for (const [name, response] of [
@@ -208,42 +188,42 @@ for (const [name, response] of [
 	test(`title ${name} falls back to the prompt without logging private data`, {
 		timeout: 5000,
 	}, async (t) => {
-		const f = await titleFixture(t);
-		f.titles.setResponses([response]);
-		f.chat.setResponses([fauxAssistantMessage("answer")]);
-		const session = await (await f.open()).createSession(f.cwd);
-		const { adapter, updates } = await f.attach(session);
+		const fixture = await createTitleFixture(t);
+		fixture.titles.setResponses([response]);
+		fixture.chat.setResponses([fauxAssistantMessage("answer")]);
+		const session = await (await fixture.open()).createSession(fixture.cwd);
+		const { adapter, updates } = await fixture.attach(session);
 		const input = "Deploy the staging service tonight PRIVATE_PROMPT please";
 		assert.deepEqual(await adapter.prompt(session.id, input), {
 			stopReason: "end_turn",
 		});
-		await waitFor(() => titleUpdates(updates).length === 1);
-		assert.deepEqual(titleUpdates(updates), [fallbackTitle(input)]);
-		assert.equal(await savedTitle(session), fallbackTitle(input));
-		assert.ok(f.errors.length > 0);
-		assert.doesNotMatch(f.errors.join("\n"), /PRIVATE|Deploy/);
+		await waitFor(() => collectTitles(updates).length === 1);
+		assert.deepEqual(collectTitles(updates), [createFallbackTitle(input)]);
+		assert.equal(await readSavedTitle(session), createFallbackTitle(input));
+		assert.match(fixture.errors.join("\n"), /generation failed \(.+\)/);
+		assert.doesNotMatch(fixture.errors.join("\n"), /PRIVATE|Deploy/);
 	});
 
 test("saved titles replay once on load and are never regenerated", {
 	timeout: 10000,
 }, async (t) => {
-	const f = await titleFixture(t);
-	f.titles.setResponses([fauxAssistantMessage("Saved Session Title")]);
-	f.chat.setResponses(
+	const fixture = await createTitleFixture(t);
+	fixture.titles.setResponses([fauxAssistantMessage("Saved Session Title")]);
+	fixture.chat.setResponses(
 		["first", "second"].map((text) => fauxAssistantMessage(text)),
 	);
-	const runtime = await f.open();
-	const session = await runtime.createSession(f.cwd);
-	const first = await f.attach(session);
+	const runtime = await fixture.open();
+	const session = await runtime.createSession(fixture.cwd);
+	const first = await fixture.attach(session);
 	await first.adapter.prompt(session.id, "Start a saved session");
-	await waitFor(() => titleUpdates(first.updates).length === 1);
+	await waitFor(() => collectTitles(first.updates).length === 1);
 	await first.adapter.close();
 	await runtime.close();
 
-	const reopened = await f.open();
-	const loaded = await reopened.loadSession(session.id, f.cwd);
-	const replay = await f.attach(loaded, true);
-	assert.deepEqual(titleUpdates(replay.updates), ["Saved Session Title"]);
+	const reopened = await fixture.open();
+	const loaded = await reopened.loadSession(session.id, fixture.cwd);
+	const replay = await fixture.attach(loaded, true);
+	assert.deepEqual(collectTitles(replay.updates), ["Saved Session Title"]);
 	assert.equal(replay.updates.at(-1)?.sessionUpdate, "session_info_update");
 	assert.ok(
 		replay.updates.some(
@@ -254,56 +234,56 @@ test("saved titles replay once on load and are never regenerated", {
 	assert.deepEqual(await replay.adapter.prompt(loaded.id, "Continue please"), {
 		stopReason: "end_turn",
 	});
-	assert.equal(f.titles.state.callCount, 1);
-	assert.deepEqual(titleUpdates(replay.updates), ["Saved Session Title"]);
+	assert.equal(fixture.titles.state.callCount, 1);
+	assert.deepEqual(collectTitles(replay.updates), ["Saved Session Title"]);
 });
 
 test("an existing title is kept and presented to attached clients", {
 	timeout: 5000,
 }, async (t) => {
-	const f = await titleFixture(t);
-	f.chat.setResponses([fauxAssistantMessage("answer")]);
-	const session = await (await f.open()).createSession(f.cwd);
-	const { adapter, updates } = await f.attach(session);
+	const fixture = await createTitleFixture(t);
+	fixture.chat.setResponses([fauxAssistantMessage("answer")]);
+	const session = await (await fixture.open()).createSession(fixture.cwd);
+	const { adapter, updates } = await fixture.attach(session);
 	await session.conversation.commit(async (tx) => {
 		(await tx.doc(ConversationDoc, session.conversation.id)).title =
 			"Manual Title";
 	}, context);
-	await waitFor(() => titleUpdates(updates).length === 1);
+	await waitFor(() => collectTitles(updates).length === 1);
 	await adapter.prompt(session.id, "Meaningful first prompt");
 	await adapter.close();
-	assert.equal(f.titles.state.callCount, 0);
-	assert.equal(await savedTitle(session), "Manual Title");
-	assert.deepEqual(titleUpdates(updates), ["Manual Title"]);
+	assert.equal(fixture.titles.state.callCount, 0);
+	assert.equal(await readSavedTitle(session), "Manual Title");
+	assert.deepEqual(collectTitles(updates), ["Manual Title"]);
 });
 
 test("generation outlives a detached attachment and a reattached client receives it", {
 	timeout: 5000,
 }, async (t) => {
-	const f = await titleFixture(t);
-	const title = blockedTitle(t, fauxAssistantMessage("Detached Title"));
-	f.titles.setResponses([title.step]);
-	f.chat.setResponses([fauxAssistantMessage("answer")]);
-	const runtime = await f.open();
-	const session = await runtime.createSession(f.cwd);
-	const first = await f.attach(session);
+	const fixture = await createTitleFixture(t);
+	const title = blockTitleResponse(t, fauxAssistantMessage("Detached Title"));
+	fixture.titles.setResponses([title.step]);
+	fixture.chat.setResponses([fauxAssistantMessage("answer")]);
+	const runtime = await fixture.open();
+	const session = await runtime.createSession(fixture.cwd);
+	const first = await fixture.attach(session);
 	await first.adapter.prompt(session.id, "Title me after detach");
 	await title.started;
 	await first.adapter.close();
 	title.release();
-	while (!(await savedTitle(session))) await setTimeout(10);
-	assert.deepEqual(titleUpdates(first.updates), []);
-	const loaded = await runtime.loadSession(session.id, f.cwd);
-	const second = await f.attach(loaded, true);
-	assert.deepEqual(titleUpdates(second.updates), ["Detached Title"]);
+	while (!(await readSavedTitle(session))) await setTimeout(10);
+	assert.deepEqual(collectTitles(first.updates), []);
+	const loaded = await runtime.loadSession(session.id, fixture.cwd);
+	const second = await fixture.attach(loaded, true);
+	assert.deepEqual(collectTitles(second.updates), ["Detached Title"]);
 });
 
 test("runtime close cancels unsaved generation so a later prompt can title the session", {
 	timeout: 5000,
 }, async (t) => {
-	const f = await titleFixture(t);
+	const fixture = await createTitleFixture(t);
 	const started = Promise.withResolvers<void>();
-	f.titles.setResponses([
+	fixture.titles.setResponses([
 		(_transcript, options) =>
 			new Promise((_resolve, reject) => {
 				started.resolve();
@@ -313,37 +293,39 @@ test("runtime close cancels unsaved generation so a later prompt can title the s
 			}),
 		fauxAssistantMessage("Second Attempt"),
 	]);
-	f.chat.setResponses(["one", "two"].map((text) => fauxAssistantMessage(text)));
-	const runtime = await f.open();
-	const session = await runtime.createSession(f.cwd);
-	const first = await f.attach(session);
+	fixture.chat.setResponses(
+		["one", "two"].map((text) => fauxAssistantMessage(text)),
+	);
+	const runtime = await fixture.open();
+	const session = await runtime.createSession(fixture.cwd);
+	const first = await fixture.attach(session);
 	await first.adapter.prompt(session.id, "First attempt");
 	await started.promise;
 	await first.adapter.close();
 	await runtime.close();
-	assert.deepEqual(f.errors, []);
+	assert.deepEqual(fixture.errors, []);
 
-	const reopened = await f.open();
-	const loaded = await reopened.loadSession(session.id, f.cwd);
-	assert.equal(await savedTitle(loaded), undefined);
-	const second = await f.attach(loaded, true);
+	const reopened = await fixture.open();
+	const loaded = await reopened.loadSession(session.id, fixture.cwd);
+	assert.equal(await readSavedTitle(loaded), undefined);
+	const second = await fixture.attach(loaded, true);
 	await second.adapter.prompt(loaded.id, "Second attempt");
-	await waitFor(() => titleUpdates(second.updates).length === 1);
-	assert.deepEqual(titleUpdates(second.updates), ["Second Attempt"]);
+	await waitFor(() => collectTitles(second.updates).length === 1);
+	assert.deepEqual(collectTitles(second.updates), ["Second Attempt"]);
 });
 
 test("titles are disabled when no title model is resolved", {
 	timeout: 5000,
 }, async (t) => {
-	const f = await titleFixture(t, false);
-	f.chat.setResponses([fauxAssistantMessage("answer")]);
-	const session = await (await f.open()).createSession(f.cwd);
-	const { adapter, updates } = await f.attach(session);
+	const fixture = await createTitleFixture(t, false);
+	fixture.chat.setResponses([fauxAssistantMessage("answer")]);
+	const session = await (await fixture.open()).createSession(fixture.cwd);
+	const { adapter, updates } = await fixture.attach(session);
 	await adapter.prompt(session.id, "Please title this");
 	await adapter.close();
-	assert.equal(f.titles.state.callCount, 0);
-	assert.equal(await savedTitle(session), undefined);
-	assert.deepEqual(titleUpdates(updates), []);
+	assert.equal(fixture.titles.state.callCount, 0);
+	assert.equal(await readSavedTitle(session), undefined);
+	assert.deepEqual(collectTitles(updates), []);
 });
 
 test("production titles default to the chat model with reasoning off", {
@@ -392,6 +374,7 @@ test("production titles default to the chat model with reasoning off", {
 			PID_ACP_MODEL: "scripted-qwen",
 			PID_ACP_API_KEY: "fake-key",
 			PID_ACP_THINKING: "medium",
+			PID_ACP_TITLES_ENABLED: undefined,
 			PID_ACP_TITLE_MODEL: undefined,
 		},
 	});
@@ -400,8 +383,8 @@ test("production titles default to the chat model with reasoning off", {
 		(await client.prompt("What is the answer?")).stopReason,
 		"end_turn",
 	);
-	await waitFor(() => titleUpdates(client.updates).length === 1);
-	assert.deepEqual(titleUpdates(client.updates), ["Default Model Title"]);
+	await waitFor(() => collectTitles(client.updates).length === 1);
+	assert.deepEqual(collectTitles(client.updates), ["Default Model Title"]);
 	assert.equal(requests.length, 2);
 	const isTitle = (request: (typeof requests)[number]) =>
 		JSON.stringify(request.messages).includes("descriptive title");

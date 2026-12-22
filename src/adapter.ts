@@ -81,17 +81,7 @@ export class Adapter {
 				await notify(update);
 		}
 		await bridge.accept(watch.value, conversation);
-		const titles = await this.session.harness.watchDoc(
-			ConversationDoc,
-			conversation.id,
-			context,
-		);
-		this.titleWatch = titles;
-		await this.sendTitle(titles?.value.title, notify);
-		titles?.start(async (call) => {
-			if (call.kind === "value")
-				await this.sendTitle(call.value.title, notify).catch(() => {});
-		});
+		await this.watchTitle(notify);
 		watch.start((call) => {
 			this.callback = this.deliver(call, bridge);
 			return this.callback;
@@ -113,10 +103,23 @@ export class Adapter {
 			void this.watch?.stop();
 		}
 	}
-	private async sendTitle(title: string | undefined, send: Sink) {
+	private async watchTitle(notify: Sink) {
+		const titleWatch = await this.session.harness.watchDoc(
+			ConversationDoc,
+			this.session.conversation.id,
+			context,
+		);
+		this.titleWatch = titleWatch;
+		await this.sendTitle(titleWatch?.value.title, notify);
+		titleWatch?.start(async (call) => {
+			if (call.kind === "value")
+				await this.sendTitle(call.value.title, notify).catch(() => {});
+		});
+	}
+	private async sendTitle(title: string | undefined, notify: Sink) {
 		if (!title || title === this.title) return;
 		this.title = title;
-		await send({ sessionUpdate: "session_info_update", title });
+		await notify({ sessionUpdate: "session_info_update", title });
 	}
 	private failDelivery() {
 		this.deliveryFailed = true;
@@ -124,10 +127,10 @@ export class Adapter {
 	}
 	private async stopWatch() {
 		const watch = this.watch;
-		const titles = this.titleWatch;
+		const titleWatch = this.titleWatch;
 		this.watch = undefined;
 		this.titleWatch = undefined;
-		await Promise.all([watch?.stop(), titles?.stop()]);
+		await Promise.all([watch?.stop(), titleWatch?.stop()]);
 		await this.callback;
 	}
 

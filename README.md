@@ -43,7 +43,8 @@ PID_ACP_PROVIDERS=/provider.mts PID_ACP_MODEL=example-model node dist/main.js
 | `PID_ACP_PROVIDER` | Default provider ID; optional with one provider. |
 | `PID_ACP_MODEL` | Default chat model ID registered by the selected provider. |
 | `PID_ACP_THINKING` | Model thinking level; defaults to `off`. |
-| `PID_ACP_TITLE_MODEL` | Session title model ID; defaults to the chat model. `off` or empty disables titles. |
+| `PID_ACP_TITLES_ENABLED` | `true` or `false`; defaults to `true`. Enables session titles. |
+| `PID_ACP_TITLE_MODEL` | Session title model ID; defaults to the chat model. |
 | `PID_ACP_TITLE_PROVIDER` | Provider ID for `PID_ACP_TITLE_MODEL`; defaults to the chat provider. |
 | `PID_ACP_INSTRUCTIONS` | Global instructions file or JSON array of absolute files, loaded in order; empty disables it. |
 | `PID_ACP_SKILLS_DIR` | Global skills directory; empty disables it. |
