@@ -21,7 +21,7 @@ async function readySession() {
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 	);
 	const session = await runtime.createSession(tmpdir());
 	return { runtime, session, faux };

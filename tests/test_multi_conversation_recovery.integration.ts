@@ -54,7 +54,7 @@ test("accepted close joins A/B and unattached C bash before environment cleanup 
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 			f.sessions,
 		);
 	const runtime = await launch();
@@ -186,7 +186,7 @@ test("load during restart recovery replays before returning and hands off real t
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 			f.sessions,
 		);
 	const first = await launch();
@@ -342,7 +342,7 @@ test("startup drains persisted queued inputs for three conversations without cli
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 			f.sessions,
 		);
 	const seed = await launch();
@@ -475,7 +475,7 @@ test("startup wakes a due sleep with blocked and restart-limited siblings, befor
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 			f.sessions,
 		);
 	const seed = await launch();

@@ -45,7 +45,10 @@ export async function persistenceFixture(t: TestContext) {
 				modelId?: string;
 				provider?: string;
 				thinking?: ModelThinkingLevel;
-				resources?: { instructionsPath?: string; skillsDir?: string };
+				resources?: {
+					instructionsPaths?: readonly string[];
+					skillsDir?: string;
+				};
 			} = {},
 		) {
 			const models = createModels();

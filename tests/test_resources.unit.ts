@@ -9,8 +9,9 @@ async function createFixture() {
 	const root = await mkdtemp(join(tmpdir(), "pid-resources-"));
 	const cwd = join(root, "project", "nested");
 	const agent = join(root, "agent");
+	const instructionsPath = join(agent, "AGENTS.md");
 	const paths = {
-		instructionsPath: join(agent, "AGENTS.md"),
+		instructionsPaths: [instructionsPath],
 		skillsDir: join(agent, "skills"),
 	};
 	await mkdir(cwd, { recursive: true });
@@ -19,6 +20,7 @@ async function createFixture() {
 		root,
 		cwd,
 		agent,
+		instructionsPath,
 		paths,
 		async put(path: string, content: string) {
 			await mkdir(dirname(path), { recursive: true });
@@ -35,7 +37,7 @@ const createSkillSource = (name: string, description: string, extra = "") =>
 test("resources order global and project instructions, excluding descendants and outside repositories", async () => {
 	const f = await createFixture();
 	try {
-		await f.put(f.paths.instructionsPath, "GLOBAL_MARKER");
+		await f.put(f.instructionsPath, "GLOBAL_MARKER");
 		await f.put(join(f.root, "AGENTS.md"), "OUTSIDE_MARKER");
 		const project = dirname(f.cwd);
 		await f.put(join(project, ".git"), "gitdir: /worktree-marker");
@@ -58,11 +60,33 @@ test("resources order global and project instructions, excluding descendants and
 	}
 });
 
+test("layered global instructions keep configured order before project instructions", async () => {
+	const f = await createFixture();
+	try {
+		const team = join(f.agent, "team.md");
+		await f.put(team, "TEAM_MARKER");
+		await f.put(f.instructionsPath, "GLOBAL_MARKER");
+		await f.put(join(f.cwd, "AGENTS.md"), "CWD_MARKER");
+		const { instructions: text } = await loadResources(f.cwd, {
+			instructionsPaths: [
+				team,
+				join(f.agent, "missing.md"),
+				f.instructionsPath,
+			],
+		});
+		assert.ok(text);
+		assert.ok(text.indexOf("TEAM_MARKER") < text.indexOf("GLOBAL_MARKER"));
+		assert.ok(text.indexOf("GLOBAL_MARKER") < text.indexOf("CWD_MARKER"));
+	} finally {
+		await f.close();
+	}
+});
+
 test("canonical instruction links are injected only once", async () => {
 	const f = await createFixture();
 	try {
-		await f.put(f.paths.instructionsPath, "UNIQUE_INSTRUCTION_MARKER");
-		await symlink(f.paths.instructionsPath, join(f.cwd, "AGENTS.md"));
+		await f.put(f.instructionsPath, "UNIQUE_INSTRUCTION_MARKER");
+		await symlink(f.instructionsPath, join(f.cwd, "AGENTS.md"));
 		const { instructions } = await loadResources(f.cwd, f.paths);
 		assert.equal(instructions?.match(/UNIQUE_INSTRUCTION_MARKER/g)?.length, 1);
 	} finally {

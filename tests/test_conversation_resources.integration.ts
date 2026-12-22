@@ -89,7 +89,7 @@ for (const equalCwd of [false, true]) {
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 			f.sessions,
 		);
 		t.after(() => runtime.close());

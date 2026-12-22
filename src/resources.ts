@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { parse } from "yaml";
 
 export interface ResourcePaths {
-	readonly instructionsPath?: string;
+	readonly instructionsPaths?: readonly string[];
 	readonly skillsDir?: string;
 }
 
@@ -197,7 +197,7 @@ export async function loadResources(
 	const parents = await loadResource(cwd, () => findAncestors(cwd));
 	return {
 		instructions: await loadInstructions([
-			...(paths.instructionsPath ? [paths.instructionsPath] : []),
+			...(paths.instructionsPaths ?? []),
 			...parents.map((path) => join(path, "AGENTS.md")),
 		]),
 		skills: await loadSkillCatalog([

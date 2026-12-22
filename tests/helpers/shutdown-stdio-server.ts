@@ -56,7 +56,7 @@ const runtime = await Runtime.open(
 	createModels(),
 	{ provider: "unused", modelId: "unused" },
 	"off",
-	{ instructionsPath: "", skillsDir: "" },
+	{ instructionsPaths: [], skillsDir: "" },
 	process.env.PID_ACP_SESSIONS_DIR,
 );
 await serve(runtime);

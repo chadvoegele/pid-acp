@@ -42,7 +42,7 @@ PID_ACP_PROVIDERS=/provider.mts PID_ACP_MODEL=example-model node dist/main.js
 | `PID_ACP_PROVIDER` | Default provider ID; optional with one provider. |
 | `PID_ACP_MODEL` | Default chat model ID registered by the selected provider. |
 | `PID_ACP_THINKING` | Model thinking level; defaults to `off`. |
-| `PID_ACP_INSTRUCTIONS` | Global instructions file; empty disables it. |
+| `PID_ACP_INSTRUCTIONS` | Global instructions file or JSON array of absolute files, loaded in order; empty disables it. |
 | `PID_ACP_SKILLS_DIR` | Global skills directory; empty disables it. |
 | `PID_ACP_MCP_CONFIG` | MCP config file; empty disables MCP. |
 | `PID_ACP_EXTENSIONS` | JSON array of absolute Durable extension paths. |

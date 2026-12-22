@@ -39,7 +39,7 @@ test("ACP steering dispatch validates requests and idle never creates input or a
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 	);
 	let session: Session | undefined;
 	const createSession = runtime.createSession.bind(runtime);
@@ -180,7 +180,7 @@ test("steering a running ACP turn returns before generation and uses the ordinar
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 	);
 	let session: Session | undefined;
 	const createSession = runtime.createSession.bind(runtime);
@@ -294,7 +294,7 @@ test("steering admission and cancellation are ordered without waiting for genera
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 	);
 	const server = new AcpServerFixture(runtime);
 	const connection = client().connect(server.createApp());
