@@ -50,11 +50,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		throw new Error(
 			`PID_ACP_THINKING must be one of: ${MODEL_THINKING_LEVELS.join(", ")}.`,
 		);
-	const instructionsPath = resolveResourcePath(
-		env.PID_ACP_INSTRUCTIONS,
-		join(homedir(), ".agents", "AGENTS.md"),
-		"PID_ACP_INSTRUCTIONS",
-	);
+	const instructionsPaths = parseInstructionsPaths(env.PID_ACP_INSTRUCTIONS);
 	const skillsDir = resolveResourcePath(
 		env.PID_ACP_SKILLS_DIR,
 		join(homedir(), ".agents", "skills"),
@@ -67,7 +63,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		...(socketPath === undefined ? {} : { socketPath }),
 		mcpConfig: resolveMcpConfigPath(env),
 		extensionPaths: parseExtensionPaths(env.PID_ACP_EXTENSIONS),
-		resources: { instructionsPath, skillsDir },
+		resources: { instructionsPaths, skillsDir },
 		providerPaths,
 		providerId: env.PID_ACP_PROVIDER,
 		modelId: env.PID_ACP_MODEL,
@@ -136,6 +132,31 @@ function resolveMcpConfigPath(
 		path: value ?? join(homedir(), ".pi", "agent", "mcp.json"),
 		required: value !== undefined,
 	};
+}
+
+function parseInstructionsPaths(value: string | undefined): readonly string[] {
+	if (!value?.startsWith("[")) {
+		const path = resolveResourcePath(
+			value,
+			join(homedir(), ".agents", "AGENTS.md"),
+			"PID_ACP_INSTRUCTIONS",
+		);
+		return path ? [path] : [];
+	}
+	let paths: unknown;
+	try {
+		paths = JSON.parse(value);
+	} catch {
+		// Invalid JSON is handled by the same diagnostic as other invalid input.
+	}
+	if (
+		!Array.isArray(paths) ||
+		!paths.every((path) => typeof path === "string" && isAbsolute(path))
+	)
+		throw new Error(
+			"PID_ACP_INSTRUCTIONS must be an absolute path, a JSON array of absolute paths, or empty to disable global instructions.",
+		);
+	return paths;
 }
 
 function resolveResourcePath(

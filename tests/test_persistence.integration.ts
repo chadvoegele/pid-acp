@@ -60,7 +60,7 @@ test("clean shared shutdown preserves three unfinished submissions and startup a
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 		f.sessions,
 	);
 	const conversations = await Promise.all([
@@ -100,7 +100,7 @@ test("clean shared shutdown preserves three unfinished submissions and startup a
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 		f.sessions,
 	);
 	try {
@@ -141,7 +141,7 @@ test("restart retains independent canonical resources and agent choices despite 
 	);
 	const first = await f.runtime({
 		thinking: "medium",
-		resources: { instructionsPath: rules, skillsDir: skills },
+		resources: { instructionsPaths: [rules], skillsDir: skills },
 	});
 	const a = await first.createSession(f.cwd);
 	const before = await a.conversation.agent(context);
@@ -150,7 +150,7 @@ test("restart retains independent canonical resources and agent choices despite 
 	await writeFile(join(skills, "test", "SKILL.md"), "BROKEN_DO_NOT_REDISCOVER");
 	const next = await f.runtime({
 		modelId: "different-default",
-		resources: { instructionsPath: rules, skillsDir: skills },
+		resources: { instructionsPaths: [rules], skillsDir: skills },
 	});
 	const loaded = await next.loadSession(a.id, f.cwd);
 	const after = await loaded.conversation.agent(context);
@@ -320,7 +320,7 @@ test("missing workspace at startup blocks real tools but repair permits load and
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 		f.sessions,
 	);
 	t.after(() => next.close());

@@ -67,7 +67,7 @@ for (const failure of ["provider", "environment"] as const) {
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 		);
 		const a = await runtime.createSession(aCwd);
 		const b = await runtime.createSession(f.cwd);
@@ -155,7 +155,7 @@ for (const equalCwd of [false, true]) {
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 		);
 		const server = new AcpServerFixture(runtime);
 		const updates: { sessionId: string; update: SessionUpdate }[] = [];
@@ -250,7 +250,7 @@ test("attached recovered A can cancel without a new prompt while B completes and
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 		f.sessions,
 	);
 	const a = await runtime.createSession(f.cwd);
@@ -339,7 +339,7 @@ for (const settleBeforeWatch of [false, true]) {
 			models,
 			{ provider: "faux", modelId: "faux-1" },
 			"off",
-			{ instructionsPath: "", skillsDir: "" },
+			{ instructionsPaths: [], skillsDir: "" },
 			f.sessions,
 		);
 		const session = await runtime.createSession(f.cwd);
@@ -430,7 +430,7 @@ test("delivery loss and attachment close do not abort native execution", {
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 	);
 	const session = await runtime.createSession(f.cwd);
 	const adapter = new Adapter(session);

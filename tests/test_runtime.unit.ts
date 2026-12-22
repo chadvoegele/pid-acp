@@ -421,7 +421,7 @@ test("runtime snapshots caller-owned launch defaults and saved choices do not fo
 	const rules = join(f.root, "rules");
 	await writeFile(rules, "ORIGINAL_RULES");
 	const model = { provider: "faux", modelId: "faux-1" };
-	const resources = { instructionsPath: rules };
+	const resources = { instructionsPaths: [rules] };
 	const models = createModels();
 	models.setProvider(fauxProvider().provider);
 	const runtime = await Runtime.open(
@@ -432,7 +432,7 @@ test("runtime snapshots caller-owned launch defaults and saved choices do not fo
 		f.sessions,
 	);
 	model.modelId = "changed";
-	resources.instructionsPath = "absent";
+	resources.instructionsPaths = ["absent"];
 	const session = await runtime.createSession(f.cwd);
 	assert.match(
 		(await session.conversation.agent(context)).instructions ?? "",

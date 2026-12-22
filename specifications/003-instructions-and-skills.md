@@ -29,7 +29,10 @@ from skill metadata are excluded.
 The default global instruction file must be `~/.agents/AGENTS.md`; the default
 global skill directory must be `~/.agents/skills`. `PID_ACP_INSTRUCTIONS` and
 `PID_ACP_SKILLS_DIR` must independently replace these paths. Nonempty overrides
-must be absolute; an empty override must disable that global resource. These
+must be absolute; an empty override must disable that global resource.
+`PID_ACP_INSTRUCTIONS` may also be a JSON array of absolute paths, loaded in
+order as global instructions; malformed arrays or entries must fail startup
+without echoing the value. These
 variables belong to the trusted server launch environment, not ACP requests.
 Missing resources are optional, including missing override targets.
 

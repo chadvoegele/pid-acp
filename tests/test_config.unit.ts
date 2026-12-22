@@ -33,7 +33,7 @@ test("configuration requires a provider config and a literal model ID", () => {
 			required: false,
 		},
 		resources: {
-			instructionsPath: join(homedir(), ".agents", "AGENTS.md"),
+			instructionsPaths: [join(homedir(), ".agents", "AGENTS.md")],
 			skillsDir: join(homedir(), ".agents", "skills"),
 		},
 	});
@@ -142,7 +142,7 @@ test("global resources have independent absolute overrides or can be disabled", 
 	assert.deepEqual(
 		readConfig({ ...env, PID_ACP_INSTRUCTIONS: "", PID_ACP_SKILLS_DIR: "" })
 			.resources,
-		{ instructionsPath: undefined, skillsDir: undefined },
+		{ instructionsPaths: [], skillsDir: undefined },
 	);
 	assert.deepEqual(
 		readConfig({
@@ -150,7 +150,7 @@ test("global resources have independent absolute overrides or can be disabled", 
 			PID_ACP_INSTRUCTIONS: "/custom/rules.md",
 			PID_ACP_SKILLS_DIR: "/custom/skills",
 		}).resources,
-		{ instructionsPath: "/custom/rules.md", skillsDir: "/custom/skills" },
+		{ instructionsPaths: ["/custom/rules.md"], skillsDir: "/custom/skills" },
 	);
 	assert.equal(
 		readConfig({ ...env, PID_ACP_INSTRUCTIONS: "" }).resources.skillsDir,
@@ -162,6 +162,38 @@ test("global resources have independent absolute overrides or can be disabled", 
 				() => readConfig({ ...env, [name]: value }),
 				new RegExp(name),
 			);
+});
+
+test("instructions accept an ordered JSON array of absolute paths", () => {
+	const paths = ["/team/AGENTS.md", "/user/AGENTS.md", "/team/AGENTS.md"];
+	assert.deepEqual(
+		readConfig({ ...env, PID_ACP_INSTRUCTIONS: JSON.stringify(paths) })
+			.resources.instructionsPaths,
+		paths,
+	);
+	assert.deepEqual(
+		readConfig({ ...env, PID_ACP_INSTRUCTIONS: "[]" }).resources
+			.instructionsPaths,
+		[],
+	);
+	const secret = "SECRET_INSTRUCTIONS_VALUE";
+	for (const value of [
+		`[${secret}`,
+		`["/${secret}",]`,
+		`[""]`,
+		`["relative/${secret}"]`,
+		`[["/${secret}"]]`,
+		`[null]`,
+		`[1]`,
+	])
+		assert.throws(
+			() => readConfig({ ...env, PID_ACP_INSTRUCTIONS: value }),
+			(error: Error) =>
+				/PID_ACP_INSTRUCTIONS/.test(error.message) &&
+				/JSON array of absolute paths/.test(error.message) &&
+				!inspect(error).includes(secret) &&
+				!inspect(error).includes("relative"),
+		);
 });
 
 test("native Pi AI provider registers unchanged without endpoint assumptions", async () => {

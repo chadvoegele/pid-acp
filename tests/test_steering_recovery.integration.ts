@@ -48,7 +48,7 @@ test("ACP load steers recovered work without a prompt and isolates idle siblings
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 		f.sessions,
 	);
 	const a = await runtime.createSession(f.cwd);

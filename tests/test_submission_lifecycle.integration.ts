@@ -25,7 +25,7 @@ async function fixture(t: TestContext, responses: FauxResponseStep[]) {
 		models,
 		{ provider: "faux", modelId: "faux-1" },
 		"off",
-		{ instructionsPath: "", skillsDir: "" },
+		{ instructionsPaths: [], skillsDir: "" },
 	);
 	const session = await runtime.createSession(tmpdir());
 	const adapter = new Adapter(session);
