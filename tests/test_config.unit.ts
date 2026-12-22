@@ -27,6 +27,7 @@ test("configuration requires a provider config and a literal model ID", () => {
 		providerId: undefined,
 		modelId: "faux-1",
 		thinkingLevel: "off",
+		titlesEnabled: true,
 		extensionPaths: [],
 		mcpConfig: {
 			path: join(homedir(), ".pi", "agent", "mcp.json"),
@@ -311,6 +312,82 @@ test("duplicate provider IDs use Pi AI replacement and count as one registered p
 	assert.deepEqual(model, { provider: "same", modelId: "new" });
 	assert.equal(models.getProviders().length, 1);
 	assert.equal(models.getModel("same", "old"), undefined);
+});
+
+test("titles are enabled by default with the chat model and resolve explicit title models", async (t) => {
+	const dir = await makeProviderDirectory(t);
+	const paths = [
+		await writeProvider(join(dir, "chat.mjs"), "chat", "large", "small"),
+		await writeProvider(join(dir, "cheap.mjs"), "cheap", "tiny"),
+	];
+	const launch = {
+		PID_ACP_PROVIDERS: JSON.stringify(paths),
+		PID_ACP_PROVIDER: "chat",
+		PID_ACP_MODEL: "large",
+	};
+	assert.deepEqual((await configureModels(readConfig(launch))).titleModel, {
+		provider: "chat",
+		modelId: "large",
+	});
+	assert.equal(readConfig(launch).titlesEnabled, true);
+	assert.equal(
+		readConfig({ ...launch, PID_ACP_TITLES_ENABLED: "true" }).titlesEnabled,
+		true,
+	);
+	const disabled = readConfig({
+		...launch,
+		PID_ACP_TITLES_ENABLED: "false",
+		PID_ACP_TITLE_PROVIDER: "missing",
+		PID_ACP_TITLE_MODEL: "missing",
+	});
+	assert.equal(disabled.titlesEnabled, false);
+	assert.equal((await configureModels(disabled)).titleModel, undefined);
+	for (const value of ["", "off", "0", "TRUE", " false"])
+		assert.throws(
+			() => readConfig({ ...launch, PID_ACP_TITLES_ENABLED: value }),
+			/PID_ACP_TITLES_ENABLED must be true or false/,
+		);
+	for (const value of ["", " "])
+		assert.throws(
+			() => readConfig({ ...launch, PID_ACP_TITLE_MODEL: value }),
+			/Set PID_ACP_TITLE_MODEL to a literal model ID/,
+		);
+	await assert.rejects(
+		configureModels(readConfig({ ...launch, PID_ACP_TITLE_MODEL: "off" })),
+		/PID_ACP_TITLE_MODEL is not registered/,
+	);
+	assert.throws(
+		() => readConfig({ ...launch, PID_ACP_TITLE_PROVIDER: "cheap" }),
+		/Set PID_ACP_TITLE_MODEL when PID_ACP_TITLE_PROVIDER is set/,
+	);
+	assert.deepEqual(
+		(
+			await configureModels(
+				readConfig({ ...launch, PID_ACP_TITLE_MODEL: "small" }),
+			)
+		).titleModel,
+		{ provider: "chat", modelId: "small" },
+	);
+	assert.deepEqual(
+		(
+			await configureModels(
+				readConfig({
+					...launch,
+					PID_ACP_TITLE_PROVIDER: "cheap",
+					PID_ACP_TITLE_MODEL: "tiny",
+				}),
+			)
+		).titleModel,
+		{ provider: "cheap", modelId: "tiny" },
+	);
+	for (const title of [
+		{ PID_ACP_TITLE_MODEL: "tiny" },
+		{ PID_ACP_TITLE_PROVIDER: "missing", PID_ACP_TITLE_MODEL: "small" },
+	])
+		await assert.rejects(
+			configureModels(readConfig({ ...launch, ...title })),
+			/PID_ACP_TITLE_MODEL is not registered/,
+		);
 });
 
 test("thinking defaults off and validates all supported levels", () => {

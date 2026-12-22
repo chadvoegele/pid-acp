@@ -34,6 +34,7 @@ export async function socketFixture(t: TestContext) {
 				PID_ACP_MCP_CONFIG: "",
 				PID_ACP_INSTRUCTIONS: "",
 				PID_ACP_SKILLS_DIR: "",
+				PID_ACP_TITLES_ENABLED: "false",
 				PID_TEST_RECOVER: undefined,
 				PID_TEST_FOREIGN_OWNER: undefined,
 				...overrides,

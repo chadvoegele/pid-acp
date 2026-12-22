@@ -14,6 +14,9 @@ export interface Config {
 	readonly providerId: string | undefined;
 	readonly modelId: string;
 	readonly thinkingLevel: ModelThinkingLevel;
+	readonly titlesEnabled: boolean;
+	readonly titleProviderId?: string;
+	readonly titleModelId?: string;
 	readonly resources: ResourcePaths;
 	readonly sessionsDir?: string;
 	readonly socketPath?: string;
@@ -68,6 +71,28 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		providerId: env.PID_ACP_PROVIDER,
 		modelId: env.PID_ACP_MODEL,
 		thinkingLevel,
+		...readTitleConfig(env),
+	};
+}
+
+function readTitleConfig(env: NodeJS.ProcessEnv) {
+	const enabled = env.PID_ACP_TITLES_ENABLED ?? "true";
+	if (enabled !== "true" && enabled !== "false")
+		throw new Error("PID_ACP_TITLES_ENABLED must be true or false.");
+	const modelId = env.PID_ACP_TITLE_MODEL;
+	const providerId = env.PID_ACP_TITLE_PROVIDER;
+	if (modelId !== undefined && !modelId.trim())
+		throw new ModelConfigurationError(
+			"Set PID_ACP_TITLE_MODEL to a literal model ID, or unset it to use the chat model.",
+		);
+	if (providerId !== undefined && modelId === undefined)
+		throw new ModelConfigurationError(
+			"Set PID_ACP_TITLE_MODEL when PID_ACP_TITLE_PROVIDER is set.",
+		);
+	return {
+		titlesEnabled: enabled === "true",
+		...(modelId === undefined ? {} : { titleModelId: modelId }),
+		...(providerId === undefined ? {} : { titleProviderId: providerId }),
 	};
 }
 
@@ -183,6 +208,9 @@ export async function configureModels({
 	providerPaths,
 	providerId,
 	modelId,
+	titlesEnabled,
+	titleProviderId,
+	titleModelId,
 }: Config) {
 	const models = createModels();
 	// Provider modules are trusted executable code selected by the operator.
@@ -201,7 +229,29 @@ export async function configureModels({
 		}
 	}
 
-	return { models, model: resolveDefaultModel(models, providerId, modelId) };
+	const model = resolveDefaultModel(models, providerId, modelId);
+	return {
+		models,
+		model,
+		titleModel: titlesEnabled
+			? resolveTitleModel(models, model, titleProviderId, titleModelId)
+			: undefined,
+	};
+}
+
+function resolveTitleModel(
+	models: Models,
+	chatModel: { provider: string; modelId: string },
+	providerId: string | undefined,
+	modelId: string | undefined,
+) {
+	if (modelId === undefined) return chatModel;
+	const provider = providerId ?? chatModel.provider;
+	if (!models.getModel(provider, modelId))
+		throw new ModelConfigurationError(
+			"PID_ACP_TITLE_MODEL is not registered by the title provider. Set it to a chat model ID from PID_ACP_TITLE_PROVIDER, or from the default provider when that is unset.",
+		);
+	return { provider, modelId };
 }
 
 function resolveDefaultModel(
