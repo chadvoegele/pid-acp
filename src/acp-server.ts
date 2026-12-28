@@ -132,7 +132,7 @@ export class AcpServer {
 		const load = request.sessionId !== undefined;
 		const sessionId = request.sessionId ?? randomUUID();
 		const previous = this.attachments.get(sessionId);
-		if (previous?.kind === "opening" || (!load && previous))
+		if (previous?.kind === "opening")
 			throw new RequestError(
 				-32000,
 				"Session is already opening. Wait for opening to finish.",
