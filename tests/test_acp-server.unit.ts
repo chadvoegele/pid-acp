@@ -127,8 +127,7 @@ async function assertAdmissionBlocked(
 		}),
 		/Unknown session ID|not ready/,
 	);
-	if (loadOpening)
-		await assert.rejects(f.load(), /already attached or opening/);
+	if (loadOpening) await assert.rejects(f.load(), /already opening/);
 }
 
 test("ACP server closes owned harness and store when execution cleanup rejects", async (t) => {
@@ -208,7 +207,7 @@ test("load holds admission through replay and returns only after delivery", asyn
 	replay.release.resolve();
 	assert.deepEqual(await loaded, {});
 	assert.equal(f.selected?.id, f.id);
-	await assert.rejects(f.load(), /already attached or opening/);
+	assert.deepEqual(await f.load(), {});
 });
 
 test("ACP server routes prompt and cancel only after replay transfers the ready Session to Adapter", async (t) => {
@@ -365,14 +364,11 @@ test("replay transport failure releases attachment ownership without closing the
 	await reopened.close();
 	assert.equal(sandboxClose.mock.callCount(), 0);
 	replay.notify.mock.restore();
-	await assert.rejects(
-		f.agent.request("session/load", {
-			sessionId: independent.sessionId,
-			cwd: f.cwd,
-			mcpServers: [],
-		}),
-		/already attached or opening/,
-	);
+	await f.agent.request("session/load", {
+		sessionId: independent.sessionId,
+		cwd: f.cwd,
+		mcpServers: [],
+	});
 	assert.deepEqual(await f.load(), {});
 	assert.equal(f.selected?.id, f.id);
 	await f.acpServer.close();
@@ -859,7 +855,7 @@ test("new reserves its ACP session ID before native creation publishes", {
 			cwd: f.cwd,
 			mcpServers: [],
 		}),
-		/already attached or opening/,
+		/already opening/,
 	);
 
 	release.resolve();
@@ -867,11 +863,14 @@ test("new reserves its ACP session ID before native creation publishes", {
 	await f.acpServer.close();
 });
 
-test("blocked replay reserves only its ID while independent new/load and rollback proceed", {
+test("blocked reload reserves only its ID while independent new/load proceed", {
 	timeout: 5000,
 }, async (t) => {
 	const f = await savedAcpServer(t);
-	const second = await f.runtime.createSession(f.cwd);
+	await f.load();
+	const previous = f.selected;
+	assert.ok(previous);
+	const second = await f.track(f.runtime.createSession(f.cwd));
 	const { AgentContext } = await import("@agentclientprotocol/sdk");
 	const entered = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
@@ -887,6 +886,7 @@ test("blocked replay reserves only its ID while independent new/load and rollbac
 	);
 	const loaded = f.load();
 	await entered.promise;
+	assert.equal(previous.closed, true);
 	await assertAdmissionBlocked(f);
 	await f.agent.request("session/load", {
 		sessionId: second.id,
@@ -909,7 +909,6 @@ test("blocked replay reserves only its ID while independent new/load and rollbac
 
 	release.resolve();
 	await loaded;
-	await assert.rejects(f.load(), /already attached or opening/);
 	await f.acpServer.close();
 });
 

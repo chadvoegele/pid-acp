@@ -11,12 +11,20 @@ process.on("message", (message) => {
 process.channel?.unref();
 
 const faux = fauxProvider();
+let failOnce = true;
 const respond: FauxResponseFactory = async ({ messages }, options) => {
 	const content = messages.findLast(
 		(message) => message.role === "user",
 	)?.content;
 	const input = typeof content === "string" ? content : JSON.stringify(content);
 	process.send?.(`provider:${input}`);
+	if (input === "fail-once" && failOnce) {
+		failOnce = false;
+		return fauxAssistantMessage("", {
+			stopReason: "error",
+			errorMessage: "Simulated provider failure.",
+		});
+	}
 	if (input.startsWith("hold-") && !process.env.PID_TEST_RECOVER) {
 		const signal = options?.signal;
 		const abort = () => gate.reject(new Error("Aborted"));
