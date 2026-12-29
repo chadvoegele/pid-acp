@@ -328,7 +328,11 @@ test("tool calls never prepare missing owners; notifications do not rediscover o
 	assert.ok(tool);
 	await assert.rejects(
 		tool.execute({}, { conversationId: 999 } as ToolExecutionApi, context),
-		/unavailable/,
+		(error: Error) => {
+			assert.match(error.message, /unavailable/);
+			assert.doesNotMatch(error.message, /interrupted external effect/);
+			return true;
+		},
 	);
 	assert.equal(count(fixture, "initialize"), 1);
 	await f.run("text(await tools.mcp__fixture__value({}));");

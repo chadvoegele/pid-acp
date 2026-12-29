@@ -33,11 +33,13 @@ import {
 
 function createUnavailableError(
 	server: string,
-	reason: string,
+	reason: "call failed" | "unavailable",
 	guidance = "Check its configuration and current tools, then restart pid-acp",
 ) {
+	const message = `MCP server ${server}: ${reason}. ${guidance}.`;
+	if (reason === "unavailable") return new Error(message);
 	return new Error(
-		`MCP server ${server}: ${reason}. ${guidance}. An interrupted external effect may have occurred; inspect the external system before repeating a mutation.`,
+		`${message} An interrupted external effect may have occurred; inspect the external system before retrying.`,
 	);
 }
 

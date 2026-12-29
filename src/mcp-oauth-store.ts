@@ -1,13 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import {
-	type FileHandle,
-	lstat,
-	open,
-	realpath,
-	rename,
-	unlink,
-} from "node:fs/promises";
+import { lstat, open, realpath, rename, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 import {
@@ -130,6 +123,8 @@ function readServerState(
 
 function mergeServerState(current: McpOAuthState, state: McpOAuthState) {
 	const next = { ...current, ...state };
+	// Only Pi login can set discovery metadata. A challenge may invalidate it, never replace it.
+	if (state.discovery !== undefined) next.discovery = current.discovery;
 	for (const field of [
 		"tokens",
 		"tokensExpireAt",
@@ -199,7 +194,9 @@ async function withAuthFileLock<T>(
 		checkLock();
 		return result;
 	} finally {
-		await release();
+		await release().catch((error) => {
+			if (!compromised) throw error;
+		});
 	}
 }
 
@@ -236,25 +233,31 @@ async function withServerRefreshLock<T>(
 	}
 }
 
+async function readStates(authFile: string) {
+	const file = await open(
+		authFile,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	);
+	try {
+		requirePrivateFile(await file.stat());
+		return parseStates(await file.readFile());
+	} finally {
+		await file.close();
+	}
+}
+
 async function withAuthFile<T>(
 	authFile: string,
-	mode: number,
-	transact: (file: FileHandle, checkLock: () => void) => Promise<T>,
+	transact: (
+		states: Record<string, unknown>,
+		checkLock: () => void,
+	) => T | Promise<T>,
 ): Promise<T | undefined> {
 	if (!(await hasPrivateAuthFile(authFile))) return undefined;
 	try {
-		return await withAuthFileLock(authFile, async (checkLock) => {
-			const file = await open(
-				authFile,
-				mode | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-			);
-			try {
-				requirePrivateFile(await file.stat());
-				return await transact(file, checkLock);
-			} finally {
-				await file.close();
-			}
-		});
+		return await withAuthFileLock(authFile, async (checkLock) =>
+			transact(await readStates(authFile), checkLock),
+		);
 	} catch (error) {
 		throw sanitizeStoreError(error);
 	}
@@ -277,7 +280,7 @@ async function writeStates(
 		checkLock();
 		await rename(temporary, authFile);
 	} catch (error) {
-		await unlink(temporary);
+		await unlink(temporary).catch(() => undefined);
 		throw error;
 	}
 
@@ -307,24 +310,19 @@ export function piMcpStore(
 
 	return {
 		load: () =>
-			withAuthFile(authFile, constants.O_RDONLY, async (file) =>
-				readServerState(parseStates(await file.readFile()), key, serverUrl),
+			withAuthFile(authFile, (states) =>
+				readServerState(states, key, serverUrl),
 			),
 		async save(state) {
 			validateState(state, serverUrl);
-			const saved = await withAuthFile(
-				authFile,
-				constants.O_RDWR,
-				async (file, checkLock) => {
-					const states = parseStates(await file.readFile());
-					const current = readServerState(states, key, serverUrl);
-					if (!current) return false;
-					const next = { ...states, [key]: mergeServerState(current, state) };
-					const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
-					await writeStates(authFile, bytes, checkLock);
-					return true;
-				},
-			);
+			const saved = await withAuthFile(authFile, async (states, checkLock) => {
+				const current = readServerState(states, key, serverUrl);
+				if (!current) return false;
+				const next = { ...states, [key]: mergeServerState(current, state) };
+				const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
+				await writeStates(authFile, bytes, checkLock);
+				return true;
+			});
 			if (!saved) throw new McpOAuthStoreError("missing");
 		},
 		async withRefreshLock(use) {

@@ -155,6 +155,7 @@ test("dynamic refresh uses only the endpoint saved during login, not challenge d
 	f.http.expire();
 	assert.equal((await adapter.discover(f.cwd)).tools.length, 1);
 	assert.equal(f.http.counts.refreshes, 1);
+	assert.deepEqual((await f.read())[f.key].discovery, f.http.discovery);
 	assert.equal(discoveryRequests, 0);
 });
 
