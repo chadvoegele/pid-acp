@@ -3,11 +3,13 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import {
 	chmod,
+	type FileHandle,
 	link,
 	mkdir,
 	mkdtemp,
-	readFile,
+	open,
 	readdir,
+	readFile,
 	realpath,
 	rm,
 	stat,
@@ -16,7 +18,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -214,7 +216,7 @@ test("passes through state that only Pi sign-in or eager refresh consumes", asyn
 	});
 });
 
-test("updates in place, preserves unrelated and opaque state, and honors Pi token invalidation", async (t) => {
+test("replaces atomically, preserves unrelated and opaque state, and honors Pi token invalidation", async (t) => {
 	const { dir, path, seed, store } = await setup(t);
 	await mkdir(dir, { mode: 0o700 });
 	const states = JSON.parse(fixture);
@@ -264,8 +266,31 @@ test("updates in place, preserves unrelated and opaque state, and honors Pi toke
 		states[other],
 	);
 	const saved = await stat(path);
-	assert.equal(saved.ino, inode);
+	assert.notEqual(saved.ino, inode);
 	assert.equal(saved.mode & 0o777, 0o600);
+	assert.deepEqual(await readdir(dir), ["mcp-auth.json"]);
+});
+
+test("a partial write leaves the original credentials intact and removes the temporary file", async (t) => {
+	const { dir, path, seed, store } = await setup(t);
+	await mkdir(dir, { mode: 0o700 });
+	await seed();
+	const original = await open(path, "r");
+	t.after(() => original.close());
+	const partialWrite = t.mock.method(
+		Object.getPrototypeOf(original),
+		"writeFile",
+		async function (this: FileHandle) {
+			await this.write("{");
+			throw new Error(sentinel);
+		},
+	);
+	await assert.rejects(
+		async () => store.save({ serverUrl: url }),
+		safeStoreError("io"),
+	);
+	assert.equal(partialWrite.mock.callCount(), 1);
+	assert.equal(await readFile(path, "utf8"), fixture);
 	assert.deepEqual(await readdir(dir), ["mcp-auth.json"]);
 });
 

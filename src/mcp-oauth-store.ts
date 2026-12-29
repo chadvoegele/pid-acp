@@ -1,12 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
+import {
+	type FileHandle,
+	lstat,
+	open,
+	realpath,
+	rename,
+	unlink,
+} from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 import {
-	McpRefreshLockBusyError,
 	type McpOAuthServerStore,
 	type McpOAuthState,
+	McpRefreshLockBusyError,
 } from "@earendil-works/pi-mcp/oauth";
 import lockfile from "proper-lockfile";
 
@@ -250,18 +257,36 @@ async function withAuthFile<T>(
 	}
 }
 
-async function writeStates(file: FileHandle, bytes: Buffer) {
-	for (let offset = 0; offset < bytes.length; ) {
-		const { bytesWritten } = await file.write(
-			bytes,
-			offset,
-			bytes.length - offset,
-			offset,
-		);
-		if (bytesWritten === 0) throw new McpOAuthStoreError("io");
-		offset += bytesWritten;
+async function writeStates(
+	authFile: string,
+	bytes: Buffer,
+	checkLock: () => void,
+) {
+	const temporary = `${authFile}.${randomUUID()}.tmp`;
+	const file = await open(temporary, "wx", 0o600);
+	try {
+		try {
+			await file.writeFile(bytes);
+			await file.sync();
+		} finally {
+			await file.close();
+		}
+		checkLock();
+		await rename(temporary, authFile);
+	} catch (error) {
+		await unlink(temporary);
+		throw error;
 	}
-	await file.truncate(bytes.length);
+
+	const directory = await open(
+		dirname(authFile),
+		constants.O_RDONLY | constants.O_DIRECTORY,
+	);
+	try {
+		await directory.sync();
+	} finally {
+		await directory.close();
+	}
 }
 
 export function piMcpStore(
@@ -294,8 +319,7 @@ export function piMcpStore(
 					if (!current) return false;
 					const next = { ...states, [key]: mergeServerState(current, state) };
 					const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
-					checkLock();
-					await writeStates(file, bytes);
+					await writeStates(authFile, bytes, checkLock);
 					return true;
 				},
 			);
