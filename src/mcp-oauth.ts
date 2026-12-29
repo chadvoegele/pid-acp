@@ -11,8 +11,6 @@ import {
 import { isSecureMcpOAuthUrl, type McpOAuthOptions } from "./mcp-config.js";
 import { McpOAuthStoreError, piMcpStore } from "./mcp-oauth-store.js";
 
-export type McpOAuthFailure = "client" | "store" | "busy" | "refresh" | "login";
-
 // pi-mcp's refresh flow otherwise treats a failed token save as a sign-in fallback.
 class RefreshSaveError extends OAuthError {
 	constructor() {
@@ -24,7 +22,7 @@ class MissingRefreshEndpointError extends TypeError {}
 class UnsupportedClientError extends Error {}
 class RefreshFailedError extends Error {}
 
-export function oauthFailure(error: unknown): McpOAuthFailure | undefined {
+function classifyOAuthError(error: unknown) {
 	if (error instanceof UnsupportedClientError) return "client";
 	if (error instanceof McpRefreshLockBusyError) return "busy";
 	if (error instanceof McpOAuthStoreError)
@@ -39,31 +37,41 @@ export function oauthFailure(error: unknown): McpOAuthFailure | undefined {
 		return "login";
 }
 
-function isNonemptyString(value: unknown) {
-	return typeof value === "string" && value.trim() !== "";
+export function getOAuthGuidance(name: string, error: unknown) {
+	const failure = classifyOAuthError(error);
+	if (!failure) return;
+	const action = {
+		client:
+			"Pi grant incompatible with the configured client; check clientId and bearer tokens",
+		store:
+			"Pi OAuth store is invalid or inaccessible; check PID_ACP_MCP_AUTH_FILE and permissions",
+		busy: "Pi OAuth refresh lock is busy; wait for the other refresh to finish",
+		refresh: "OAuth refresh failed; check the issuer and client settings",
+		login: `OAuth sign-in required; stop all refreshers and run \`pi mcp login ${name}\` as the service user`,
+	};
+	return `${action[failure]}, then restart pid-acp`;
 }
 
-function hasUsableRegistration(value: unknown) {
-	if (typeof value !== "object" || value === null || Array.isArray(value))
+function hasUsableRegistration(client: McpOAuthState["clientInformation"]) {
+	if (!client || typeof client !== "object") return false;
+	const { client_id, client_secret } = client;
+	if (typeof client_id !== "string" || !client_id.trim()) return false;
+	if (
+		client_secret !== undefined &&
+		(typeof client_secret !== "string" || !client_secret.trim())
+	)
 		return false;
-	const {
-		client_id,
-		client_secret,
-		token_endpoint_auth_method,
-		redirect_uris,
-	} = value as Record<string, unknown>;
-	const hasSecret = isNonemptyString(client_secret);
+	if ("redirect_uris" in client && !Array.isArray(client.redirect_uris))
+		return false;
+	// pi-mcp falls back to a different method for unknown hints. Reject registrations we cannot use.
+	const method =
+		"token_endpoint_auth_method" in client
+			? client.token_endpoint_auth_method
+			: undefined;
+	if (method === undefined || method === "none") return true;
 	return (
-		isNonemptyString(client_id) &&
-		(client_secret === undefined || hasSecret) &&
-		(token_endpoint_auth_method === undefined ||
-			token_endpoint_auth_method === "none" ||
-			(hasSecret &&
-				(token_endpoint_auth_method === "client_secret_basic" ||
-					token_endpoint_auth_method === "client_secret_post"))) &&
-		(redirect_uris === undefined ||
-			(Array.isArray(redirect_uris) &&
-				redirect_uris.every((uri) => typeof uri === "string")))
+		client_secret !== undefined &&
+		(method === "client_secret_basic" || method === "client_secret_post")
 	);
 }
 
@@ -86,6 +94,19 @@ function requireGrant(
 	return tokens;
 }
 
+function requireRefreshEndpoints(discovery: McpOAuthState["discovery"]) {
+	const metadata = discovery?.authorizationServerMetadata;
+	for (const value of [
+		discovery?.authorizationServerUrl,
+		metadata?.issuer,
+		metadata?.token_endpoint,
+	]) {
+		const url = typeof value === "string" ? URL.parse(value) : null;
+		if (!url || !isSecureMcpOAuthUrl(url))
+			throw new MissingRefreshEndpointError();
+	}
+}
+
 export function piMcpAuthProvider(
 	authFile: string,
 	name: string,
@@ -106,17 +127,7 @@ export function piMcpAuthProvider(
 					const state = await store.load();
 					// Validate at entry, not on upstream reads between invalidation steps.
 					requireGrant(state, settings.clientId);
-					const discovery = state?.discovery;
-					const metadata = discovery?.authorizationServerMetadata;
-					for (const value of [
-						discovery?.authorizationServerUrl,
-						metadata?.issuer,
-						metadata?.token_endpoint,
-					]) {
-						const url = typeof value === "string" ? URL.parse(value) : null;
-						if (!url || !isSecureMcpOAuthUrl(url))
-							throw new MissingRefreshEndpointError();
-					}
+					requireRefreshEndpoints(state?.discovery);
 					return refresh();
 				});
 			},
@@ -147,12 +158,12 @@ export function piMcpAuthProvider(
 							throw new MissingRefreshEndpointError();
 						if (!isSecureMcpOAuthUrl(new URL(input)))
 							throw new TypeError("Insecure OAuth endpoint");
-						return context.fetch(input, { ...init, redirect: "error" });
+						return context.fetch(input, init);
 					},
 				});
 			} catch (error) {
 				if (!(error instanceof McpOAuthAuthorizationRequiredError)) {
-					if (oauthFailure(error)) throw error;
+					if (classifyOAuthError(error)) throw error;
 					throw new RefreshFailedError();
 				}
 				const challenge = parseWwwAuthenticate(

@@ -23,11 +23,7 @@ import {
 	type McpConfiguration,
 	type McpServer,
 } from "./mcp-config.js";
-import {
-	oauthFailure,
-	piMcpAuthProvider,
-	type McpOAuthFailure,
-} from "./mcp-oauth.js";
+import { getOAuthGuidance, piMcpAuthProvider } from "./mcp-oauth.js";
 import {
 	MCP_ENVELOPE_SCHEMA,
 	convertMcpResult,
@@ -35,30 +31,11 @@ import {
 	type McpDescriptor,
 } from "./mcp-tools.js";
 
-const oauthReasons = {
-	client:
-		"OAuth state is incompatible with the configured client or does not contain bearer tokens; check the Pi and pid-acp OAuth configuration",
-	store:
-		"Pi OAuth store is invalid or inaccessible; check PID_ACP_MCP_AUTH_FILE, permissions and server identity",
-	busy: "Pi OAuth refresh lock is busy; let the other refresher finish",
-	refresh:
-		"OAuth refresh failed; check the authorization server and OAuth client configuration",
-};
-
-function oauthGuidance(name: string, failure: McpOAuthFailure) {
-	return failure === "login"
-		? `OAuth sign-in required; stop all refreshers and run \`pi mcp login ${name}\` as the service user, then restart pid-acp`
-		: `${oauthReasons[failure]}, then restart pid-acp`;
-}
-
 function createUnavailableError(
 	server: string,
 	reason: string,
-	failure?: McpOAuthFailure,
+	guidance = "Check its configuration and current tools, then restart pid-acp",
 ) {
-	const guidance = failure
-		? oauthGuidance(server, failure)
-		: "Check its configuration and current tools, then restart pid-acp";
 	return new Error(
 		`MCP server ${server}: ${reason}. ${guidance}. An interrupted external effect may have occurred; inspect the external system before repeating a mutation.`,
 	);
@@ -81,7 +58,7 @@ function createMcpTransport(
 
 type ConnectionState = {
 	client?: McpClient;
-	oauthFailure?: McpOAuthFailure;
+	guidance?: string;
 };
 
 type ConnectableServer = {
@@ -154,9 +131,11 @@ export class McpAdapter {
 					description: server.config.description ?? `MCP server ${server.name}`,
 				});
 			} catch (error) {
-				const failure = authProvider && oauthFailure(error);
+				const guidance = authProvider && getOAuthGuidance(server.name, error);
+				const fallback =
+					"Check the connection and tool schemas. Discovery runs from the launch directory; set an absolute server cwd if needed, then restart pid-acp";
 				throw new McpConfigurationError(
-					`MCP server ${server.name}: startup discovery failed. ${failure ? `${oauthGuidance(server.name, failure)}.` : "Check its connection and tool schemas. Discovery uses the canonical process launch directory, not a saved workspace; configure an absolute server cwd if needed, then restart pid-acp."}`,
+					`MCP server ${server.name}: startup discovery failed. ${guidance ?? fallback}.`,
 				);
 			} finally {
 				await client.close();
@@ -179,7 +158,8 @@ export class McpAdapter {
 					await this.connect(binding, client, cwd);
 				} catch (error) {
 					state.client = undefined;
-					state.oauthFailure = authProvider && oauthFailure(error);
+					state.guidance =
+						authProvider && getOAuthGuidance(binding.server.name, error);
 				}
 			}),
 		);
@@ -242,10 +222,10 @@ export class McpAdapter {
 			return {
 				name: mcpNamespace(server.name),
 				description: server.config.description ?? server.name,
-				status: state?.oauthFailure
-					? oauthGuidance(server.name, state.oauthFailure)
-					: (state?.client?.connectionState ??
-						(state ? "unavailable; restart pid-acp" : "not connected")),
+				status:
+					state?.guidance ??
+					state?.client?.connectionState ??
+					(state ? "unavailable; restart pid-acp" : "not connected"),
 			};
 		});
 	}
@@ -260,11 +240,7 @@ export class McpAdapter {
 		const state = connections.get(api.conversationId);
 		const client = state?.client;
 		if (this.stopped || !client)
-			throw createUnavailableError(
-				server.name,
-				"unavailable",
-				state?.oauthFailure,
-			);
+			throw createUnavailableError(server.name, "unavailable", state?.guidance);
 		try {
 			const result = await client.callTool(
 				original,
@@ -280,15 +256,11 @@ export class McpAdapter {
 					},
 				},
 			);
-			state.oauthFailure = undefined;
+			state.guidance = undefined;
 			return await convertMcpResult(result);
 		} catch (error) {
-			if (authProvider) state.oauthFailure = oauthFailure(error);
-			throw createUnavailableError(
-				server.name,
-				"call failed",
-				state.oauthFailure,
-			);
+			if (authProvider) state.guidance = getOAuthGuidance(server.name, error);
+			throw createUnavailableError(server.name, "call failed", state.guidance);
 		}
 	}
 

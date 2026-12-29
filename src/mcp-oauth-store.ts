@@ -17,18 +17,16 @@ import {
 } from "@earendil-works/pi-mcp/oauth";
 import lockfile from "proper-lockfile";
 
-const storeErrors = {
-	missing: "MCP OAuth state is missing; bootstrap the server in Pi.",
-	"unsafe-location":
-		"MCP OAuth requires the actual private Pi credential file.",
-	"invalid-state": "MCP OAuth state is malformed.",
-	"identity-mismatch": "MCP OAuth state belongs to a different server URL.",
-	io: "Could not access the Pi MCP OAuth store.",
-} as const;
+type StoreErrorCode =
+	| "missing"
+	| "unsafe-location"
+	| "invalid-state"
+	| "identity-mismatch"
+	| "io";
 
 export class McpOAuthStoreError extends Error {
-	constructor(readonly code: keyof typeof storeErrors) {
-		super(storeErrors[code]);
+	constructor(readonly code: StoreErrorCode) {
+		super(code);
 		this.name = "McpOAuthStoreError";
 	}
 }
@@ -74,27 +72,22 @@ function hasValidTokens(tokens: unknown): boolean {
 	);
 }
 
+// pi-mcp consumes cached JSON as typed state, without parsing the fields it uses.
 function hasRefreshDiscovery(discovery: unknown): boolean {
 	if (!isRecord(discovery) || !isHttpUrl(discovery.authorizationServerUrl))
 		return false;
-	const { authorizationServerMetadata, resourceMetadata } = discovery;
-	if (
-		authorizationServerMetadata !== undefined &&
-		(!isRecord(authorizationServerMetadata) ||
-			!isHttpUrl(authorizationServerMetadata.token_endpoint) ||
-			(authorizationServerMetadata.token_endpoint_auth_methods_supported !==
-				undefined &&
-				!isStringArray(
-					authorizationServerMetadata.token_endpoint_auth_methods_supported,
-				)))
-	)
-		return false;
+	const { authorizationServerMetadata: issuer, resourceMetadata: resource } =
+		discovery;
+	if (issuer !== undefined) {
+		if (!isRecord(issuer) || !isHttpUrl(issuer.token_endpoint)) return false;
+		const methods = issuer.token_endpoint_auth_methods_supported;
+		if (methods !== undefined && !isStringArray(methods)) return false;
+	}
+	if (resource === undefined) return true;
+	if (!isRecord(resource) || !isHttpUrl(resource.resource)) return false;
 	return (
-		resourceMetadata === undefined ||
-		(isRecord(resourceMetadata) &&
-			isHttpUrl(resourceMetadata.resource) &&
-			(resourceMetadata.scopes_supported === undefined ||
-				isStringArray(resourceMetadata.scopes_supported)))
+		resource.scopes_supported === undefined ||
+		isStringArray(resource.scopes_supported)
 	);
 }
 
@@ -102,7 +95,7 @@ function validateState(
 	value: unknown,
 	serverUrl: string,
 ): asserts value is McpOAuthState {
-	if (!isRecord(value) || !isHttpUrl(value.serverUrl))
+	if (!isRecord(value) || typeof value.serverUrl !== "string")
 		throw new McpOAuthStoreError("invalid-state");
 	if (value.serverUrl !== serverUrl)
 		throw new McpOAuthStoreError("identity-mismatch");
@@ -210,6 +203,11 @@ async function withAuthFileLock<T>(
 	}
 }
 
+// Match Pi CLI's per-server refresh lease and retry window.
+const refreshStaleMs = 20_000;
+const refreshWaitMs = 25_000;
+const refreshRetryMs = 100;
+
 async function withServerRefreshLock<T>(
 	target: string,
 	use: () => Promise<T>,
@@ -218,8 +216,13 @@ async function withServerRefreshLock<T>(
 	try {
 		release = await lockfile.lock(target, {
 			realpath: false,
-			stale: 20_000,
-			retries: { retries: 250, factor: 1, minTimeout: 100, maxTimeout: 100 },
+			stale: refreshStaleMs,
+			retries: {
+				retries: refreshWaitMs / refreshRetryMs,
+				factor: 1,
+				minTimeout: refreshRetryMs,
+				maxTimeout: refreshRetryMs,
+			},
 			onCompromised: () => {},
 		});
 	} catch (error) {
@@ -296,8 +299,7 @@ export function piMcpStore(
 ): McpOAuthServerStore {
 	if (!isPiMcpAuthFile(authFile))
 		throw new McpOAuthStoreError("unsafe-location");
-	if (!isHttpUrl(url) || !/^[A-Za-z0-9_-]+$/.test(name))
-		throw new McpOAuthStoreError("identity-mismatch");
+	// pi-mcp validated the configured name and URL before binding this server.
 	const serverUrl = new URL(url).href;
 	const key = `${mcpNamespace(name)}|${serverUrl}`;
 	const hash = createHash("sha256").update(key).digest("hex").slice(0, 16);

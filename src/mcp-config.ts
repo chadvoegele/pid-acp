@@ -121,8 +121,8 @@ export function isSecureMcpOAuthUrl(url: URL) {
 	);
 }
 
-function readOAuth(server: ValidatedServer): McpOAuthOptions | undefined {
-	if (server.config.oauth === undefined) return undefined;
+function validateOAuthPolicy(server: ValidatedServer) {
+	if (server.config.oauth === undefined) return;
 	if (
 		server.kind !== "http" ||
 		!isSecureMcpOAuthUrl(new URL(server.config.url))
@@ -152,7 +152,6 @@ function readOAuth(server: ValidatedServer): McpOAuthOptions | undefined {
 		rejectConfig(
 			"OAuth accepts only a literal optional clientId, scope, callbackPort and callbackUrl.",
 		);
-	return oauth;
 }
 
 function validateLocalFields(config: Record<string, unknown>) {
@@ -182,13 +181,13 @@ function validateServer(name: string, raw: unknown): ValidatedServer {
 		);
 	}
 	validateLocalFields(checked.config);
+	validateOAuthPolicy(checked);
 	return checked;
 }
 
 function bindServer(
 	name: string,
 	server: ValidatedServer,
-	oauth: McpOAuthOptions | undefined,
 	env: NodeJS.ProcessEnv,
 ): McpServer | BlockedMcpServer {
 	const { config } = server;
@@ -207,7 +206,7 @@ function bindServer(
 			return {
 				name,
 				kind: "http",
-				config: { ...server.config, exposure, toolExposure, oauth, headers },
+				config: { ...server.config, exposure, toolExposure, headers },
 			};
 		}
 		const variables = expandValues(server.config.env, env, "env");
@@ -242,15 +241,15 @@ export async function loadMcpConfig(
 	)) {
 		if (isRecord(raw) && raw.enabled === false) continue;
 		const server = validateServer(name, raw);
-		const oauth = readOAuth(server);
+		const usesOAuth = server.config.oauth !== undefined;
 		const namespace = mcpNamespace(name);
 		const previous = namespaces.get(namespace);
-		if (previous !== undefined && (previous || oauth !== undefined))
+		if (previous !== undefined && (previous || usesOAuth))
 			rejectConfig(
 				"Enabled server names cannot share a namespace when either uses OAuth.",
 			);
-		namespaces.set(namespace, oauth !== undefined);
-		servers.push(bindServer(name, server, oauth, env));
+		namespaces.set(namespace, usesOAuth);
+		servers.push(bindServer(name, server, env));
 	}
 	return { servers };
 }

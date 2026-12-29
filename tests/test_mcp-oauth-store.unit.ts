@@ -223,7 +223,8 @@ test("replaces atomically, preserves unrelated and opaque state, and honors Pi t
 	const extension = { nested: [1, 2, 3] };
 	states[key].extension = extension;
 	await seed(JSON.stringify(states));
-	const inode = (await stat(path)).ino;
+	const reader = await open(path, "r");
+	t.after(() => reader.close());
 
 	const tokens = {
 		access_token: "new-access",
@@ -266,7 +267,7 @@ test("replaces atomically, preserves unrelated and opaque state, and honors Pi t
 		states[other],
 	);
 	const saved = await stat(path);
-	assert.notEqual(saved.ino, inode);
+	assert.equal(await reader.readFile("utf8"), JSON.stringify(states));
 	assert.equal(saved.mode & 0o777, 0o600);
 	assert.deepEqual(await readdir(dir), ["mcp-auth.json"]);
 });
