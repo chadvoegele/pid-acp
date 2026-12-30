@@ -32,20 +32,25 @@ import {
 	discoverMcpExtension,
 	createCodingRegistry,
 } from "../dist/conversation-resources.js";
-import type { McpServer } from "../dist/mcp-config.js";
+import type { McpServerEntry } from "../dist/mcp-config.js";
 import { startMcpHttpFixture } from "./helpers/mcp-http-fixture.ts";
 import { fixtureTool } from "./helpers/mcp-fixture.ts";
 import { waitFor } from "./helpers/client.ts";
 
 type Fixture = Awaited<ReturnType<typeof startMcpHttpFixture>>;
-const server = (
+const createServerEntry = (
 	fixture: Fixture,
 	name = "fixture",
 	config: Record<string, unknown> = {},
-): McpServer => ({
-	kind: "http",
-	name,
-	config: { url: fixture.url, exposure: "codemode", timeout: 2, ...config },
+): McpServerEntry => ({
+	config: {
+		type: "http",
+		name,
+		url: fixture.url,
+		exposure: "codemode",
+		timeout: 2,
+		...config,
+	},
 });
 const count = (fixture: Fixture, method: string) =>
 	fixture.requests.filter(({ message }) => message.method === method).length;
@@ -57,7 +62,7 @@ async function httpFixture(
 	t.after(() => fixture.close());
 	return fixture;
 }
-async function setup(t: TestContext, servers: McpServer[]) {
+async function setup(t: TestContext, servers: McpServerEntry[]) {
 	const cwd = await mkdtemp(join(tmpdir(), "pid-mcp-"));
 	const env = new NodeExecutionEnv({ cwd });
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 });
@@ -143,9 +148,41 @@ async function setup(t: TestContext, servers: McpServer[]) {
 	};
 }
 
+test("discovery closes its client and conversation status stays independent of disabled servers", async (t) => {
+	const fixture = await httpFixture(t);
+	const adapter = new McpAdapter({
+		servers: [
+			{
+				...createServerEntry(fixture, "missing"),
+				disabledReason: "missing headers",
+			},
+			createServerEntry(fixture),
+		],
+	});
+	t.after(() => adapter.close());
+	const first = 1 as Conversation["id"];
+	const second = 2 as Conversation["id"];
+	const getStatuses = (id: Conversation["id"]) =>
+		adapter.getStatus(id).map((entry) => entry.status);
+	const { namespaces } = await adapter.discover(tmpdir());
+	assert.deepEqual(
+		namespaces.map((entry) => entry.name),
+		["mcp__fixture"],
+	);
+	assert.deepEqual(getStatuses(first), ["missing headers", "not connected"]);
+	assert.equal(fixture.deleted.length, 1);
+	await adapter.prepare(first, tmpdir());
+	await adapter.prepare(first, tmpdir());
+	assert.deepEqual(getStatuses(first), ["missing headers", "connected"]);
+	assert.deepEqual(getStatuses(second), ["missing headers", "not connected"]);
+	assert.equal(count(fixture, "initialize"), 2);
+	await adapter.close();
+	assert.equal(fixture.deleted.length, 2);
+});
+
 test("async coding registry discovers temporary clients and composes codemode once", async (t) => {
 	const fixture = await httpFixture(t);
-	const adapter = new McpAdapter({ servers: [server(fixture)] });
+	const adapter = new McpAdapter({ servers: [createServerEntry(fixture)] });
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 });
 	t.after(async () => {
 		await adapter.close();
@@ -176,7 +213,7 @@ test("real MCP registrations are codemode-only, unsafe, deferred, hidden and dis
 	const fixture = await httpFixture(t);
 	fixture.setTools(["a-b", "a_b", "hidden", "x".repeat(100)].map(fixtureTool));
 	const f = await setup(t, [
-		server(fixture, "fixture", {
+		createServerEntry(fixture, "fixture", {
 			description: "Fixture namespace",
 			toolExposure: { hidden: "hidden" },
 		}),
@@ -222,7 +259,10 @@ test("public naming helper disambiguates cross-server generated names and routes
 	first.setTools([fixtureTool("b__c")]);
 	const second = await httpFixture(t, "second-server");
 	second.setTools([fixtureTool("c")]);
-	const f = await setup(t, [server(first, "a"), server(second, "a__b")]);
+	const f = await setup(t, [
+		createServerEntry(first, "a"),
+		createServerEntry(second, "a__b"),
+	]);
 	const tools = f.registry.snapshot().extension("mcp")?.tools ?? [];
 	assert.equal(new Set(tools.map((tool) => tool.name)).size, 2);
 	const output = await f.run(
@@ -251,7 +291,7 @@ for (const length of [33, 80]) {
 		const fixture = await httpFixture(t);
 		fixture.setTools([fixtureTool("value")]);
 		const name = "a".repeat(length);
-		const f = await setup(t, [server(fixture, name)]);
+		const f = await setup(t, [createServerEntry(fixture, name)]);
 		assert.equal(
 			f.registry.snapshot().extension("mcp")?.tools?.[0]?.name,
 			createMcpToolName(name, "value"),
@@ -262,7 +302,7 @@ for (const length of [33, 80]) {
 test("duplicate original definitions fail public registry installation", async (t) => {
 	const fixture = await httpFixture(t);
 	fixture.setTools([fixtureTool("duplicate"), fixtureTool("duplicate")]);
-	await assert.rejects(setup(t, [server(fixture)]), /duplicate/i);
+	await assert.rejects(setup(t, [createServerEntry(fixture)]), /duplicate/i);
 	assert.equal(fixture.deleted.length, 1);
 });
 
@@ -292,7 +332,7 @@ for (const malformed of ["cursor", "schema"] as const) {
 				},
 			]);
 		await assert.rejects(
-			setup(t, [server(fixture)]),
+			setup(t, [createServerEntry(fixture)]),
 			/startup discovery failed/,
 		);
 		assert.equal(fixture.deleted.length, 1);
@@ -301,7 +341,7 @@ for (const malformed of ["cursor", "schema"] as const) {
 
 test("structured errors resolve while protocol errors reject sanitized without killing execution client", async (t) => {
 	const fixture = await httpFixture(t);
-	const f = await setup(t, [server(fixture)]);
+	const f = await setup(t, [createServerEntry(fixture)]);
 	const output = await f.run(
 		"text(await tools.mcp__fixture__error({})); text(await tools.mcp__fixture__array({})); try { await tools.mcp__fixture__protocol({}); } catch (error) { text({ rejected: true, message: String(error) }); } text(await tools.mcp__fixture__value({}));",
 	);
@@ -315,14 +355,14 @@ test("structured errors resolve while protocol errors reject sanitized without k
 
 test("servers without tools capability never receive tools/list", async (t) => {
 	const fixture = await httpFixture(t, "fixture", { capabilities: {} });
-	const f = await setup(t, [server(fixture)]);
+	const f = await setup(t, [createServerEntry(fixture)]);
 	assert.equal(count(fixture, "tools/list"), 0);
 	assert.equal(f.registry.snapshot().extension("mcp")?.tools?.length, 0);
 });
 
 test("tool calls never prepare missing owners; notifications do not rediscover or replace registry", async (t) => {
 	const fixture = await httpFixture(t);
-	const f = await setup(t, [server(fixture)]);
+	const f = await setup(t, [createServerEntry(fixture)]);
 	const before = f.registry.snapshot();
 	const tool = before.extension("mcp")?.tools?.[0];
 	assert.ok(tool);
@@ -345,7 +385,7 @@ test("tool calls never prepare missing owners; notifications do not rediscover o
 
 test("failed execution setup leaves an already connected sibling usable without retry", async (t) => {
 	const fixture = await httpFixture(t);
-	const f = await setup(t, [server(fixture)]);
+	const f = await setup(t, [createServerEntry(fixture)]);
 	await f.run("text(await tools.mcp__fixture__value({}));");
 	fixture.setInitializeFailure(true);
 	const other = await f.harness.createConversation(
@@ -376,7 +416,7 @@ test("failed execution setup leaves an already connected sibling usable without 
 
 test("native codemode deadline cancels real HTTP request; late output cannot enter next prompt", async (t) => {
 	const fixture = await httpFixture(t);
-	const f = await setup(t, [server(fixture)]);
+	const f = await setup(t, [createServerEntry(fixture)]);
 	await f.run(
 		'// @options: {"timeout_ms": 200}\ntext(await tools.mcp__fixture__hold({}));',
 	);

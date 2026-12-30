@@ -26,7 +26,10 @@ import {
 	McpRefreshLockBusyError,
 } from "@earendil-works/pi-mcp/oauth";
 import lockfile, { type LockOptions } from "proper-lockfile";
-import { McpOAuthStoreError, piMcpStore } from "../dist/mcp-oauth-store.js";
+import {
+	McpOAuthStoreError,
+	createPiMcpStore,
+} from "../dist/mcp-oauth-store.js";
 
 const name = "project-docs";
 const url = "https://mcp.example.test/api";
@@ -47,7 +50,7 @@ async function setup(t: TestContext) {
 	const dir = join(root, "agent");
 	const path = join(dir, "mcp-auth.json");
 	const seed = (value = fixture) => writeFile(path, value, { mode: 0o600 });
-	const store = piMcpStore(path, name, url);
+	const store = createPiMcpStore(path, name, url);
 	return { root, dir, path, seed, store };
 }
 
@@ -66,14 +69,18 @@ test("loads only the exact Pi namespace and normalized URL", async (t) => {
 	const { dir, path, seed } = await setup(t);
 	await mkdir(dir, { mode: 0o700 });
 	await seed();
-	const normalized = piMcpStore(path, name, "HTTPS://MCP.example.test:443/api");
+	const normalized = createPiMcpStore(
+		path,
+		name,
+		"HTTPS://MCP.example.test:443/api",
+	);
 	assert.deepEqual(await normalized.load(), JSON.parse(fixture)[key]);
 	assert.equal(
-		(await piMcpStore(path, "other", url).load())?.tokens?.access_token,
+		(await createPiMcpStore(path, "other", url).load())?.tokens?.access_token,
 		"other-access",
 	);
-	assert.equal(await piMcpStore(path, "absent", url).load(), undefined);
-	assert.equal(await piMcpStore(path, name, `${url}/`).load(), undefined);
+	assert.equal(await createPiMcpStore(path, "absent", url).load(), undefined);
+	assert.equal(await createPiMcpStore(path, name, `${url}/`).load(), undefined);
 });
 
 test("reports missing bootstrap without creating a store or migrating legacy entries", async (t) => {
@@ -246,7 +253,7 @@ test("replaces atomically, preserves unrelated and opaque state, and honors Pi t
 			extension,
 		},
 	});
-	assert.deepEqual(await piMcpStore(path, name, url).load(), after[key]);
+	assert.deepEqual(await createPiMcpStore(path, name, url).load(), after[key]);
 
 	const provider = new McpOAuthProvider({
 		serverUrl: url,
@@ -323,7 +330,7 @@ test("rejects public modes, non-regular paths, and file and directory aliases", 
 	await symlink(path, fileAlias);
 	for (const alias of [join(aliasDir, "mcp-auth.json"), fileAlias]) {
 		await assert.rejects(
-			async () => piMcpStore(alias, name, url).load(),
+			async () => createPiMcpStore(alias, name, url).load(),
 			safeStoreError("unsafe-location"),
 		);
 	}
@@ -334,17 +341,17 @@ test("rejects public modes, non-regular paths, and file and directory aliases", 
 		safeStoreError("unsafe-location"),
 	);
 	await assert.rejects(
-		async () => piMcpStore(fileAlias, name, url).load(),
+		async () => createPiMcpStore(fileAlias, name, url).load(),
 		safeStoreError("unsafe-location"),
 	);
 	await rm(fileAlias);
 	await mkdir(fileAlias, { mode: 0o700 });
 	await assert.rejects(
-		async () => piMcpStore(fileAlias, name, url).load(),
+		async () => createPiMcpStore(fileAlias, name, url).load(),
 		safeStoreError("unsafe-location"),
 	);
 	assert.throws(
-		() => piMcpStore("mcp-auth.json", name, url),
+		() => createPiMcpStore("mcp-auth.json", name, url),
 		safeStoreError("unsafe-location"),
 	);
 	assert.deepEqual(await readdir(dir), ["mcp-auth.json"]);
@@ -436,7 +443,7 @@ test("waits behind Pi's per-server refresh lock and sees the peer's rotation", {
 	assert.equal(old?.tokens?.refresh_token, "synthetic-refresh");
 	assert.equal((await refresh)?.refresh_token, "rotated-refresh");
 	assert.equal(
-		(await piMcpStore(path, name, url).load())?.tokens?.access_token,
+		(await createPiMcpStore(path, name, url).load())?.tokens?.access_token,
 		"rotated-access",
 	);
 	assert.deepEqual(

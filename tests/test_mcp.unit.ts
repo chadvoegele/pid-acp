@@ -20,9 +20,14 @@ test("configuration issues enable status guidance without creating clients", asy
 	const adapter = new McpAdapter({
 		servers: [
 			{
-				kind: "blocked",
-				name: "fixture",
-				issue: "missing environment variable",
+				config: {
+					type: "http",
+					name: "fixture",
+					url: "https://fixture.invalid",
+					oauth: {},
+					exposure: "codemode",
+				},
+				disabledReason: "missing environment variable",
 			},
 		],
 	});

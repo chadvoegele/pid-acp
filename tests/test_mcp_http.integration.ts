@@ -31,9 +31,9 @@ async function listen(
 async function prepare(t: TestContext, urls: string[]) {
 	const adapter = new McpAdapter({
 		servers: urls.map((url, index) => ({
-			kind: "http",
-			name: `fixture${index}`,
 			config: {
+				type: "http",
+				name: `fixture${index}`,
 				url,
 				headers: { Authorization: "Bearer PRIVATE_FIXTURE_TOKEN" },
 				timeout: 1,

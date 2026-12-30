@@ -165,8 +165,7 @@ export async function startMcpOAuthFixture(
 				response,
 				{
 					error: behavior.refresh ?? "invalid_grant",
-					error_description:
-						"PRIVATE_OAUTH_REJECTED_BODY " + registeredClient.client_secret,
+					error_description: `PRIVATE_OAUTH_REJECTED_BODY ${registeredClient.client_secret}`,
 				},
 				400,
 			);

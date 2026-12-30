@@ -176,10 +176,10 @@ async function hasPrivateAuthFile(authFile: string): Promise<boolean> {
 
 async function withAuthFileLock<T>(
 	authFile: string,
-	use: (checkLock: () => void) => Promise<T>,
+	use: (assertAuthLockHeld: () => void) => Promise<T>,
 ): Promise<T> {
 	let compromised = false;
-	const checkLock = () => {
+	const assertAuthLockHeld = () => {
 		if (compromised) throw new McpOAuthStoreError("io");
 	};
 	// Match Pi’s realpath lock and ten attempts 20 ms apart.
@@ -190,8 +190,8 @@ async function withAuthFileLock<T>(
 		},
 	});
 	try {
-		const result = await use(checkLock);
-		checkLock();
+		const result = await use(assertAuthLockHeld);
+		assertAuthLockHeld();
 		return result;
 	} finally {
 		await release().catch((error) => {
@@ -250,13 +250,13 @@ async function withAuthFile<T>(
 	authFile: string,
 	transact: (
 		states: Record<string, unknown>,
-		checkLock: () => void,
+		assertAuthLockHeld: () => void,
 	) => T | Promise<T>,
 ): Promise<T | undefined> {
 	if (!(await hasPrivateAuthFile(authFile))) return undefined;
 	try {
-		return await withAuthFileLock(authFile, async (checkLock) =>
-			transact(await readStates(authFile), checkLock),
+		return await withAuthFileLock(authFile, async (assertAuthLockHeld) =>
+			transact(await readStates(authFile), assertAuthLockHeld),
 		);
 	} catch (error) {
 		throw sanitizeStoreError(error);
@@ -266,7 +266,7 @@ async function withAuthFile<T>(
 async function writeStates(
 	authFile: string,
 	bytes: Buffer,
-	checkLock: () => void,
+	assertAuthLockHeld: () => void,
 ) {
 	const temporary = `${authFile}.${randomUUID()}.tmp`;
 	const file = await open(temporary, "wx", 0o600);
@@ -277,7 +277,7 @@ async function writeStates(
 		} finally {
 			await file.close();
 		}
-		checkLock();
+		assertAuthLockHeld();
 		await rename(temporary, authFile);
 	} catch (error) {
 		await unlink(temporary).catch(() => undefined);
@@ -295,7 +295,7 @@ async function writeStates(
 	}
 }
 
-export function piMcpStore(
+export function createPiMcpStore(
 	authFile: string,
 	name: string,
 	url: string,
@@ -315,14 +315,17 @@ export function piMcpStore(
 			),
 		async save(state) {
 			validateState(state, serverUrl);
-			const saved = await withAuthFile(authFile, async (states, checkLock) => {
-				const current = readServerState(states, key, serverUrl);
-				if (!current) return false;
-				const next = { ...states, [key]: mergeServerState(current, state) };
-				const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
-				await writeStates(authFile, bytes, checkLock);
-				return true;
-			});
+			const saved = await withAuthFile(
+				authFile,
+				async (states, assertAuthLockHeld) => {
+					const current = readServerState(states, key, serverUrl);
+					if (!current) return false;
+					const next = { ...states, [key]: mergeServerState(current, state) };
+					const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
+					await writeStates(authFile, bytes, assertAuthLockHeld);
+					return true;
+				},
+			);
 			if (!saved) throw new McpOAuthStoreError("missing");
 		},
 		async withRefreshLock(use) {

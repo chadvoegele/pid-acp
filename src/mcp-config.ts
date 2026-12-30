@@ -4,29 +4,36 @@ import {
 	mcpNamespace,
 	validateMcpServerConfig,
 	type McpOAuthConfig,
-	type McpServerConfigResult,
+	type McpHttpServerConfig,
+	type McpStdioServerConfig,
 	type StdioTransportOptions,
 } from "@earendil-works/pi-mcp";
 
 export type McpConfigPath = { path: string; required: boolean };
 type McpExposure = "codemode" | "hidden";
-type ValidatedServer = Exclude<McpServerConfigResult, { kind: "invalid" }>;
+
 export type McpOAuthOptions = Pick<
 	McpOAuthConfig,
 	"clientId" | "scope" | "callbackPort" | "callbackUrl"
 >;
-export type McpServer = ValidatedServer & {
-	name: string;
-	config: {
+export type McpServerConfig = Readonly<
+	{
+		name: string;
 		exposure: McpExposure;
-		oauth?: McpOAuthOptions;
 		toolExposure?: Record<string, McpExposure>;
-	};
+	} & (
+		| (McpStdioServerConfig & { type: "stdio"; inheritEnv?: boolean })
+		| (McpHttpServerConfig & { type: "http"; oauth?: McpOAuthOptions })
+	)
+>;
+
+export type McpServerEntry = {
+	readonly config: McpServerConfig;
+	readonly disabledReason?: string;
 };
-export type BlockedMcpServer = { kind: "blocked"; name: string; issue: string };
 
 export type McpConfiguration = {
-	servers: (McpServer | BlockedMcpServer)[];
+	servers: McpServerEntry[];
 	oauthFile?: string;
 };
 
@@ -56,36 +63,31 @@ function normalizeExposure(value: unknown): McpExposure {
 	return value === "hidden" ? "hidden" : "codemode";
 }
 
-function expandValues(
+function resolveVariables(
 	values: Record<string, string> | undefined,
 	env: NodeJS.ProcessEnv,
 	field: "headers" | "env",
-) {
-	if (!values) return undefined;
+): { values?: Record<string, string>; disabledReason?: string } {
+	if (!values) return {};
 	const entries = Object.entries(values);
 	if (entries.some(([, value]) => value.trimStart().startsWith("!")))
 		rejectConfig(`${field} command helpers are unsupported.`);
-	return Object.fromEntries(
-		entries.map(([key, value]) => [
-			key,
-			value.replace(
-				/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
-				(_match, name: string) => {
-					const replacement = Object.hasOwn(env, name) ? env[name] : undefined;
-					if (replacement === undefined) throw new MissingVariable(field);
-					return replacement;
-				},
-			),
-		]),
-	);
-}
-
-class MissingVariable extends Error {
-	constructor(field: string) {
-		super(
-			`Server disabled: missing launch environment variable in ${field}. Set the variable and restart.`,
-		);
+	let missing = false;
+	function replaceVariable(match: string, name: string) {
+		const replacement = Object.hasOwn(env, name) ? env[name] : undefined;
+		if (replacement !== undefined) return replacement;
+		missing = true;
+		return match;
 	}
+	const expanded = entries.map(([key, value]) => [
+		key,
+		value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, replaceVariable),
+	]);
+	if (missing)
+		return {
+			disabledReason: `Server disabled: missing launch environment variable in ${field}. Set the variable and restart.`,
+		};
+	return { values: Object.fromEntries(expanded) };
 }
 
 async function readConfig(
@@ -121,7 +123,7 @@ export function isSecureMcpOAuthUrl(url: URL) {
 	);
 }
 
-function validateOAuthPolicy(server: ValidatedServer) {
+function validateOAuthPolicy(server: ReturnType<typeof validateServer>) {
 	if (server.config.oauth === undefined) return;
 	if (
 		server.kind !== "http" ||
@@ -170,7 +172,7 @@ function validateLocalFields(config: Record<string, unknown>) {
 	for (const mode of Object.values(config.toolExposure)) validateExposure(mode);
 }
 
-function validateServer(name: string, raw: unknown): ValidatedServer {
+function validateServer(name: string, raw: unknown) {
 	const checked = validateMcpServerConfig(name, raw);
 	if (checked.kind === "invalid") {
 		const prefix = `server "${name}"`;
@@ -181,15 +183,14 @@ function validateServer(name: string, raw: unknown): ValidatedServer {
 		);
 	}
 	validateLocalFields(checked.config);
-	validateOAuthPolicy(checked);
 	return checked;
 }
 
 function bindServer(
 	name: string,
-	server: ValidatedServer,
+	server: ReturnType<typeof validateServer>,
 	env: NodeJS.ProcessEnv,
-): McpServer | BlockedMcpServer {
+): McpServerEntry {
 	const { config } = server;
 	const exposure = normalizeExposure(config.exposure);
 	const toolExposure = isRecord(config.toolExposure)
@@ -200,25 +201,27 @@ function bindServer(
 				]),
 			)
 		: undefined;
-	try {
-		if (server.kind === "http") {
-			const headers = expandValues(server.config.headers, env, "headers");
-			return {
-				name,
-				kind: "http",
-				config: { ...server.config, exposure, toolExposure, headers },
-			};
-		}
-		const variables = expandValues(server.config.env, env, "env");
+	const common = { name, exposure, toolExposure };
+	if (server.kind === "http") {
+		const { values: headers, disabledReason } = resolveVariables(
+			server.config.headers,
+			env,
+			"headers",
+		);
 		return {
-			name,
-			kind: "stdio",
-			config: { ...server.config, exposure, toolExposure, env: variables },
+			config: { ...server.config, ...common, type: "http", headers },
+			disabledReason,
 		};
-	} catch (error) {
-		if (!(error instanceof MissingVariable)) throw error;
-		return { kind: "blocked", name, issue: error.message };
 	}
+	const { values, disabledReason } = resolveVariables(
+		server.config.env,
+		env,
+		"env",
+	);
+	return {
+		config: { ...server.config, ...common, type: "stdio", env: values },
+		disabledReason,
+	};
 }
 
 export async function loadMcpConfig(
@@ -241,6 +244,7 @@ export async function loadMcpConfig(
 	)) {
 		if (isRecord(raw) && raw.enabled === false) continue;
 		const server = validateServer(name, raw);
+		validateOAuthPolicy(server);
 		const usesOAuth = server.config.oauth !== undefined;
 		const namespace = mcpNamespace(name);
 		const previous = namespaces.get(namespace);
@@ -255,24 +259,24 @@ export async function loadMcpConfig(
 }
 
 export function resolveMcpStdioOptions(
-	server: Extract<McpServer, { kind: "stdio" }>,
+	server: Extract<McpServerConfig, { type: "stdio" }>,
 	canonicalCwd: string,
 ): StdioTransportOptions {
 	return {
-		command: server.config.command,
-		args: server.config.args,
-		env: server.config.env,
-		cwd: resolve(canonicalCwd, server.config.cwd ?? "."),
-		inheritEnv: server.config.inheritEnv === false ? false : undefined,
+		command: server.command,
+		args: server.args,
+		env: server.env,
+		cwd: resolve(canonicalCwd, server.cwd ?? "."),
+		inheritEnv: server.inheritEnv === false ? false : undefined,
 	};
 }
 
 export function getMcpToolExposure(
-	server: McpServer,
+	server: McpServerConfig,
 	tool: string,
 ): McpExposure {
-	const modes = server.config.toolExposure;
-	if (!modes) return server.config.exposure;
+	const modes = server.toolExposure;
+	if (!modes) return server.exposure;
 	if (Object.hasOwn(modes, tool)) return modes[tool];
 	for (const [pattern, mode] of Object.entries(modes)) {
 		if (!pattern.includes("*")) continue;
@@ -282,5 +286,5 @@ export function getMcpToolExposure(
 			.join(".*");
 		if (new RegExp(`^${escaped}$`, "s").test(tool)) return mode;
 	}
-	return server.config.exposure;
+	return server.exposure;
 }

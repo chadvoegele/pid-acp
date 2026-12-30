@@ -9,7 +9,7 @@ import {
 	type McpOAuthState,
 } from "@earendil-works/pi-mcp/oauth";
 import { isSecureMcpOAuthUrl, type McpOAuthOptions } from "./mcp-config.js";
-import { McpOAuthStoreError, piMcpStore } from "./mcp-oauth-store.js";
+import { McpOAuthStoreError, createPiMcpStore } from "./mcp-oauth-store.js";
 
 // pi-mcp's refresh flow otherwise treats a failed token save as a sign-in fallback.
 class RefreshSaveError extends OAuthError {
@@ -107,14 +107,14 @@ function requireRefreshEndpoints(discovery: McpOAuthState["discovery"]) {
 	}
 }
 
-export function piMcpAuthProvider(
+export function createPiMcpAuthProvider(
 	authFile: string,
 	name: string,
 	url: string,
 	settings: McpOAuthOptions,
 	isStopping: () => boolean,
 ): McpAuthProvider {
-	const store = piMcpStore(authFile, name, url);
+	const store = createPiMcpStore(authFile, name, url);
 	const provider = createMcpAuthProvider({
 		serverUrl: url,
 		clientName: "pid-acp",
