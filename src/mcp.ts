@@ -27,9 +27,7 @@ export class McpAdapter {
 		this.servers = servers.map(
 			(entry) => new McpServer(entry, oauthFile, () => this.stopped),
 		);
-		this.activeServers = this.servers.filter(
-			(server) => !server.disabledReason,
-		);
+		this.activeServers = this.servers.filter((server) => server.enabled);
 	}
 
 	get enabled() {

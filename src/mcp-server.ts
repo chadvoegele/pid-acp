@@ -55,21 +55,20 @@ type ConnectionState = {
 };
 
 export class McpServer {
-	readonly config: McpServerConfig;
-	readonly disabledReason?: string;
+	private readonly entry: McpServerEntry;
 	private readonly authProvider?: McpAuthProvider;
 	private readonly connections = new Map<ConversationId, ConnectionState>();
 	private readonly isStopping: () => boolean;
 
 	constructor(
-		{ config, disabledReason }: McpServerEntry,
+		entry: McpServerEntry,
 		oauthFile: string | undefined,
 		isStopping: () => boolean,
 	) {
-		this.config = config;
-		this.disabledReason = disabledReason;
+		this.entry = entry;
 		this.isStopping = isStopping;
-		if (disabledReason || config.type !== "http" || !config.oauth) return;
+		const { config } = entry;
+		if (!this.enabled || config.type !== "http" || !config.oauth) return;
 		if (!oauthFile)
 			throw new McpConfigurationError(
 				"Missing Pi MCP OAuth store configuration.",
@@ -81,6 +80,14 @@ export class McpServer {
 			config.oauth,
 			isStopping,
 		);
+	}
+
+	get config() {
+		return this.entry.config;
+	}
+
+	get enabled() {
+		return this.entry.disabledReason === undefined;
 	}
 
 	async discover(cwd: string) {
@@ -142,8 +149,9 @@ export class McpServer {
 
 	getStatus(id: ConversationId) {
 		const { name, description } = this.config;
-		if (this.disabledReason)
-			return { name, description: "", status: this.disabledReason };
+		const { disabledReason } = this.entry;
+		if (disabledReason !== undefined)
+			return { name, description: "", status: disabledReason };
 		const state = this.connections.get(id);
 		return {
 			name: mcpNamespace(name),
