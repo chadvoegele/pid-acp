@@ -2,6 +2,7 @@ import {
 	defineTool,
 	type ConversationId,
 	type ToolRegistration,
+	type ToolNamespace,
 } from "@earendil-works/pi-durable";
 import { createMcpToolName, mcpNamespace } from "@earendil-works/pi-mcp";
 import type { McpConfiguration } from "./mcp-config.js";
@@ -10,11 +11,7 @@ import { MCP_ENVELOPE_SCHEMA, type McpDescriptor } from "./mcp-tools.js";
 
 export type McpRegistration = {
 	readonly tools: readonly ToolRegistration[];
-	readonly namespaces: readonly {
-		name: string;
-		prefix: string;
-		description: string;
-	}[];
+	readonly namespaces: readonly ToolNamespace[];
 };
 
 export class McpAdapter {
@@ -38,19 +35,19 @@ export class McpAdapter {
 
 	async discover(cwd: string): Promise<McpRegistration> {
 		const tools: ToolRegistration[] = [];
-		const namespaces: McpRegistration["namespaces"][number][] = [];
+		const namespaces: ToolNamespace[] = [];
 		const taken = new Map<string, string>();
 		for (const server of this.activeServers) {
 			const { name, description } = server.config;
 			try {
 				const descriptors = await server.discover(cwd);
 				if (!descriptors) continue;
-				tools.push(...this.createTools(server, descriptors, taken));
-				namespaces.push({
+				const namespace = {
 					name: mcpNamespace(name),
-					prefix: `${mcpNamespace(name)}__`,
 					description: description ?? `MCP server ${name}`,
-				});
+				};
+				tools.push(...this.createTools(server, namespace, descriptors, taken));
+				namespaces.push(namespace);
 			} catch (error) {
 				throw server.createDiscoveryError(error);
 			}
@@ -67,6 +64,7 @@ export class McpAdapter {
 
 	private createTools(
 		server: McpServer,
+		namespace: ToolNamespace,
 		descriptors: readonly McpDescriptor[],
 		taken: Map<string, string>,
 	) {
@@ -83,6 +81,7 @@ export class McpAdapter {
 				taken.set(name, identity);
 				return defineTool({
 					name,
+					namespace,
 					description: descriptor.description,
 					parameters: descriptor.parameters,
 					structuredOutputSchema: MCP_ENVELOPE_SCHEMA,
