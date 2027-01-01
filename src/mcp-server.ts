@@ -20,9 +20,10 @@ import {
 	type McpServerConfig,
 } from "./mcp-config.js";
 import {
+	classifyOAuthError,
 	createPiMcpAuthProvider,
-	getMissingGrantGuidance,
 	getOAuthGuidance,
+	type PiMcpAuthProvider,
 } from "./mcp-oauth.js";
 import { convertMcpResult, describeMcpTool } from "./mcp-tools.js";
 
@@ -60,7 +61,7 @@ type ConnectionState = {
 
 export class McpServer {
 	private entry: McpServerEntry;
-	private readonly authProvider?: McpAuthProvider;
+	private readonly authProvider?: PiMcpAuthProvider;
 	private readonly connections = new Map<ConversationId, ConnectionState>();
 	private readonly isStopping: () => boolean;
 
@@ -95,12 +96,8 @@ export class McpServer {
 	}
 
 	async discover(cwd: string) {
-		try {
-			// Only a missing local grant disables the server, not a remote challenge.
-			await this.authProvider?.token();
-		} catch (error) {
-			const guidance = getMissingGrantGuidance(this.config.name, error);
-			if (!guidance) throw error;
+		if (this.authProvider && !(await this.authProvider.hasGrant())) {
+			const guidance = getOAuthGuidance(this.config.name, "login");
 			this.entry = {
 				...this.entry,
 				disabledReason: `Server disabled: ${guidance}.`,
@@ -123,9 +120,15 @@ export class McpServer {
 		}
 	}
 
+	private getFailureGuidance(error: unknown) {
+		if (!this.authProvider) return;
+		const failure = classifyOAuthError(error);
+		if (failure) return getOAuthGuidance(this.config.name, failure);
+	}
+
 	createDiscoveryError(error: unknown) {
 		const { name } = this.config;
-		const guidance = this.authProvider && getOAuthGuidance(name, error);
+		const guidance = this.getFailureGuidance(error);
 		const fallback =
 			"Check the connection and tool schemas. Discovery runs from the launch directory; set an absolute server cwd if needed, then restart pid-acp";
 		return new McpConfigurationError(
@@ -141,8 +144,7 @@ export class McpServer {
 			await this.connect(client, cwd);
 		} catch (error) {
 			this.connections.set(id, {
-				guidance:
-					this.authProvider && getOAuthGuidance(this.config.name, error),
+				guidance: this.getFailureGuidance(error),
 			});
 		}
 	}
@@ -185,7 +187,7 @@ export class McpServer {
 		api: ToolExecutionApi,
 		context: Context,
 	) {
-		const { config: server, authProvider, connections } = this;
+		const { config: server, connections } = this;
 		const state = connections.get(api.conversationId);
 		const client = state?.client;
 		if (this.isStopping() || !client)
@@ -208,7 +210,7 @@ export class McpServer {
 			state.guidance = undefined;
 			return await convertMcpResult(result);
 		} catch (error) {
-			if (authProvider) state.guidance = getOAuthGuidance(server.name, error);
+			state.guidance = this.getFailureGuidance(error);
 			throw createUnavailableError(server.name, "call failed", state.guidance);
 		}
 	}

@@ -22,7 +22,9 @@ class MissingRefreshEndpointError extends TypeError {}
 class UnsupportedClientError extends Error {}
 class RefreshFailedError extends Error {}
 
-function classifyOAuthError(error: unknown) {
+type OAuthFailure = "client" | "busy" | "store" | "refresh" | "login";
+
+export function classifyOAuthError(error: unknown): OAuthFailure | undefined {
 	if (error instanceof UnsupportedClientError) return "client";
 	if (error instanceof McpRefreshLockBusyError) return "busy";
 	if (error instanceof McpOAuthStoreError)
@@ -37,9 +39,7 @@ function classifyOAuthError(error: unknown) {
 		return "login";
 }
 
-export function getOAuthGuidance(name: string, error: unknown) {
-	const failure = classifyOAuthError(error);
-	if (!failure) return;
+export function getOAuthGuidance(name: string, failure: OAuthFailure) {
 	const action = {
 		client:
 			"Pi grant incompatible with the configured client; check clientId and bearer tokens",
@@ -50,11 +50,6 @@ export function getOAuthGuidance(name: string, error: unknown) {
 		login: `OAuth sign-in required; stop all refreshers and run \`pi mcp login ${name}\` as the service user`,
 	};
 	return `${action[failure]}, then restart pid-acp`;
-}
-
-export function getMissingGrantGuidance(name: string, error: unknown) {
-	if (error instanceof McpOAuthAuthorizationRequiredError)
-		return getOAuthGuidance(name, error);
 }
 
 function hasUsableRegistration(client: McpOAuthState["clientInformation"]) {
@@ -80,7 +75,7 @@ function hasUsableRegistration(client: McpOAuthState["clientInformation"]) {
 	);
 }
 
-function requireGrant(
+function getGrant(
 	state: McpOAuthState | undefined,
 	clientId: string | undefined,
 ) {
@@ -95,8 +90,17 @@ function requireGrant(
 		!tokens?.refresh_token ||
 		(clientId === undefined && !hasUsableRegistration(registration))
 	)
-		throw new McpOAuthAuthorizationRequiredError();
+		return undefined;
 	return tokens;
+}
+
+function requireGrant(
+	state: McpOAuthState | undefined,
+	clientId: string | undefined,
+) {
+	const grant = getGrant(state, clientId);
+	if (!grant) throw new McpOAuthAuthorizationRequiredError();
+	return grant;
 }
 
 function requireRefreshEndpoints(discovery: McpOAuthState["discovery"]) {
@@ -112,13 +116,17 @@ function requireRefreshEndpoints(discovery: McpOAuthState["discovery"]) {
 	}
 }
 
+export interface PiMcpAuthProvider extends McpAuthProvider {
+	hasGrant(): Promise<boolean>;
+}
+
 export function createPiMcpAuthProvider(
 	authFile: string,
 	name: string,
 	url: string,
 	settings: McpOAuthOptions,
 	isStopping: () => boolean,
-): McpAuthProvider {
+): PiMcpAuthProvider {
 	const store = createPiMcpStore(authFile, name, url);
 	const provider = createMcpAuthProvider({
 		serverUrl: url,
@@ -147,6 +155,9 @@ export function createPiMcpAuthProvider(
 	});
 	return {
 		settled: () => provider.settled(),
+		async hasGrant() {
+			return getGrant(await store.load(), settings.clientId) !== undefined;
+		},
 		async token() {
 			// Never call upstream token(): its eager refresh uses global fetch.
 			await provider.settled();
