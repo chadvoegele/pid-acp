@@ -67,12 +67,10 @@ test("disabled and missing default do no configuration work; explicit missing fa
 	const f = await fixture(t);
 	assert.deepEqual(await loadMcpConfig(undefined, {}), {
 		servers: [],
-		issues: [],
 	});
 	const path = join(f.root, "missing-SECRET.json");
 	assert.deepEqual(await loadMcpConfig({ path, required: false }, {}), {
 		servers: [],
-		issues: [],
 	});
 	await assert.rejects(
 		loadMcpConfig({ path, required: true }, {}),
@@ -100,7 +98,7 @@ test("ordinary JSON parsing validates the application container without parser e
 		await assert.rejects(f.load(value), /mcpServers object/);
 	assert.deepEqual(
 		await f.source('{"mcpServers":{"old":{"command":"x"}},"mcpServers":{}}'),
-		{ servers: [], issues: [] },
+		{ servers: [] },
 	);
 });
 
@@ -145,12 +143,14 @@ test("base validation follows the public upstream validator, including transport
 		}
 		const loaded = (await f.load({ mcpServers: { fixture: entry } }))
 			.servers[0];
-		assert.equal(loaded?.kind, checked.kind);
+		assert.equal(loaded?.config.type, checked.kind);
 	}
 	const infinite = await f.source(
 		'{"mcpServers":{"fixture":{"command":"x","timeout":1e999}}}',
 	);
-	assert.equal(infinite.servers[0]?.config.timeout, Infinity);
+	const [infiniteServer] = infinite.servers;
+	assert.ok(infiniteServer?.config.type === "stdio");
+	assert.equal(infiniteServer.config.timeout, Infinity);
 });
 
 test("unsupported active features fail actionably; disabled entries and inert extensions stay inert", async (t) => {
@@ -197,7 +197,87 @@ test("unsupported active features fail actionably; disabled entries and inert ex
 			},
 			autoEnableCodemode: true,
 		}),
-		{ servers: [], issues: [] },
+		{ servers: [] },
+	);
+});
+
+test("HTTP OAuth opts into a saved grant with or without a literal client ID", async (t) => {
+	const f = await fixture(t);
+	const oauth = {
+		clientId: "public-fixture",
+		scope: "offline_access",
+		callbackUrl: "http://127.0.0.1:8765/callback",
+		callbackPort: 8765,
+	};
+	const entry = { url: "https://example.test/mcp", oauth };
+	const config = { mcpServers: { "fixture-docs": entry } };
+	for (const settings of [oauth, {}, { scope: "offline_access" }]) {
+		const [server] = (
+			await f.load({
+				mcpServers: { fixture: { ...entry, oauth: settings } },
+			})
+		).servers;
+		assert.ok(server?.config.type === "http");
+		assert.deepEqual(server.config.oauth, settings);
+	}
+	for (const invalid of [
+		{ ...entry, url: "http://example.test/mcp" },
+		{ ...entry, url: "https://user:SECRET@example.test/mcp" },
+		{ ...entry, url: "https://example.test/mcp#SECRET" },
+		{ ...entry, url: "https://example.test/mcp#" },
+		{ ...entry, headers: { aUtHoRiZaTiOn: "SECRET" } },
+		{ ...entry, oauth: { clientRegistration: "dcr" } },
+		{ command: "fixture", oauth: {} },
+		...[
+			{ clientId: "  " },
+			{ clientId: "!SECRET" },
+			{ clientId: "${SECRET}" },
+			{ scope: "${SECRET}" },
+			{ clientSecret: "SECRET" },
+			{ clientName: "SECRET" },
+			{ clientRegistration: "dcr" },
+			{ clientRegistration: "cimd" },
+			{ authServerMetadataUrl: "https://secret.example/" },
+			{ extra: "SECRET" },
+			{ callbackUrl: "http://example.test/SECRET" },
+		].map((options) => ({ ...entry, oauth: { ...oauth, ...options } })),
+	]) {
+		await assert.rejects(
+			f.load({ mcpServers: { fixture: invalid } }),
+			(error: Error) => {
+				assert.match(error.message, /MCP configuration:/);
+				assert.doesNotMatch(error.message, /SECRET|secret\.example/);
+				return true;
+			},
+		);
+	}
+	await assert.rejects(
+		f.load({
+			mcpServers: {
+				...config.mcpServers,
+				fixture_docs: { command: "fixture", env: { TOKEN: "${MISSING}" } },
+			},
+		}),
+		/share a namespace/,
+	);
+	assert.equal(
+		(
+			await f.load({
+				mcpServers: {
+					...config.mcpServers,
+					fixture_docs: { ...entry, enabled: false },
+				},
+			})
+		).servers.length,
+		1,
+	);
+	assert.equal(
+		(
+			await f.load({
+				mcpServers: { fixture: { ...entry, url: "http://127.0.0.1:9000/mcp" } },
+			})
+		).servers.length,
+		1,
 	);
 });
 
@@ -261,7 +341,7 @@ test("stdio uses argv, one-pass env expansion, upstream inheritance defaults and
 		env,
 	);
 	const server = configuration.servers[0];
-	assert.ok(server?.kind === "stdio");
+	assert.ok(server?.config.type === "stdio");
 	assert.equal(server.config.timeout, 12);
 	assert.equal(server.config.description, "Fixture");
 	assert.equal(server.config.exposure, "codemode");
@@ -272,7 +352,7 @@ test("stdio uses argv, one-pass env expansion, upstream inheritance defaults and
 	});
 	env.TOKEN = "changed";
 	assert.equal(server.config.env.TOKEN, "Bearer private-token");
-	assert.deepEqual(resolveMcpStdioOptions(server, "/workspace/a"), {
+	assert.deepEqual(resolveMcpStdioOptions(server.config, "/workspace/a"), {
 		command: "program",
 		args: ["--literal", "$(not-a-shell)", "${TOKEN}"],
 		cwd: "/workspace/a/relative",
@@ -280,7 +360,7 @@ test("stdio uses argv, one-pass env expansion, upstream inheritance defaults and
 		inheritEnv: undefined,
 	});
 	assert.equal(
-		resolveMcpStdioOptions(server, "/workspace/b").cwd,
+		resolveMcpStdioOptions(server.config, "/workspace/b").cwd,
 		"/workspace/b/relative",
 	);
 	for (const inheritEnv of [undefined, true, false]) {
@@ -296,8 +376,8 @@ test("stdio uses argv, one-pass env expansion, upstream inheritance defaults and
 				},
 			})
 		).servers[0];
-		assert.ok(entry?.kind === "stdio");
-		const options = resolveMcpStdioOptions(entry, "/workspace");
+		assert.ok(entry?.config.type === "stdio");
+		const options = resolveMcpStdioOptions(entry.config, "/workspace");
 		assert.deepEqual(options.env, { EXPLICIT: "allowed" });
 		assert.equal(options.inheritEnv, inheritEnv === false ? false : undefined);
 		assert.equal(options.cwd, "/workspace");
@@ -313,8 +393,11 @@ test("stdio uses argv, one-pass env expansion, upstream inheritance defaults and
 			mcpServers: { fixture: { command: "program", cwd: "/explicit" } },
 		})
 	).servers[0];
-	assert.ok(absolute?.kind === "stdio");
-	assert.equal(resolveMcpStdioOptions(absolute, "/workspace").cwd, "/explicit");
+	assert.ok(absolute?.config.type === "stdio");
+	assert.equal(
+		resolveMcpStdioOptions(absolute.config, "/workspace").cwd,
+		"/explicit",
+	);
 });
 
 test("missing env disables only its server; errors expose field categories, not names or values", async (t) => {
@@ -330,27 +413,22 @@ test("missing env disables only its server; errors expose field categories, not 
 		},
 	});
 	assert.deepEqual(
-		config.servers.map((server) => server.name),
-		["healthy"],
+		config.servers.map(({ config: { name, type } }) => ({ name, type })),
+		[
+			{ name: "env_missing", type: "stdio" },
+			{ name: "healthy", type: "stdio" },
+			{ name: "http_missing", type: "http" },
+		],
 	);
-	assert.deepEqual(
-		config.issues.map((issue) => issue.server),
-		["env_missing", "http_missing"],
-	);
-	assert.ok(config.issues[0] && config.issues[1]);
-	assert.match(config.issues[0].message, /in env/);
-	assert.match(config.issues[1].message, /in headers/);
-	assert.ok(!JSON.stringify(config.issues).includes("SECRET"));
-	assert.equal(
-		(
-			await f.load({
-				mcpServers: {
-					fixture: { command: "x", env: { TOKEN: "${toString}" } },
-				},
-			})
-		).issues.length,
-		1,
-	);
+	const blocked = config.servers.filter((server) => server.disabledReason);
+	assert.ok(blocked[0] && blocked[1]);
+	assert.match(blocked[0].disabledReason ?? "", /in env/);
+	assert.match(blocked[1].disabledReason ?? "", /in headers/);
+	assert.ok(!JSON.stringify(blocked).includes("SECRET"));
+	const inherited = await f.load({
+		mcpServers: { fixture: { command: "x", env: { TOKEN: "${toString}" } } },
+	});
+	assert.match(inherited.servers[0]?.disabledReason ?? "", /in env/);
 	for (const entry of [
 		{ command: "x", env: { TOKEN: "!cmd SECRET" } },
 		{
@@ -394,7 +472,7 @@ test("HTTP delegates URL semantics upstream and expands only header values", asy
 				{ TOKEN: "private" },
 			)
 		).servers[0];
-		assert.ok(server?.kind === "http");
+		assert.ok(server?.config.type === "http");
 		assert.equal(server.config.url, url);
 		assert.deepEqual(server.config.headers, {
 			Authorization: "Bearer private",
@@ -419,10 +497,10 @@ test("exposure aliases normalize; exact names beat first matching wildcard with 
 			},
 		})
 	).servers[0];
-	assert.ok(server);
-	assert.equal(getMcpToolExposure(server, "read_exact"), "codemode");
-	assert.equal(getMcpToolExposure(server, "read_other"), "hidden");
-	assert.equal(getMcpToolExposure(server, "other"), "codemode");
+	assert.ok(server?.config.type === "stdio");
+	assert.equal(getMcpToolExposure(server.config, "read_exact"), "codemode");
+	assert.equal(getMcpToolExposure(server.config, "read_other"), "hidden");
+	assert.equal(getMcpToolExposure(server.config, "other"), "codemode");
 	const literal = (
 		await f.load({
 			mcpServers: {
@@ -430,10 +508,10 @@ test("exposure aliases normalize; exact names beat first matching wildcard with 
 			},
 		})
 	).servers[0];
-	assert.ok(literal);
-	assert.equal(getMcpToolExposure(literal, "tool.[value"), "hidden");
-	assert.equal(getMcpToolExposure(literal, "toolXvalue"), "codemode");
-	assert.equal(getMcpToolExposure(literal, "toString"), "codemode");
+	assert.ok(literal?.config.type === "stdio");
+	assert.equal(getMcpToolExposure(literal.config, "tool.[value"), "hidden");
+	assert.equal(getMcpToolExposure(literal.config, "toolXvalue"), "codemode");
+	assert.equal(getMcpToolExposure(literal.config, "toString"), "codemode");
 	for (const toolExposure of [[], "hidden", { tool: false }])
 		await assert.rejects(
 			f.load({ mcpServers: { fixture: { command: "x", toolExposure } } }),
@@ -450,7 +528,6 @@ test("selected user config follows ordinary file and symlink permissions", async
 	await symlink(f.path, alias);
 	assert.deepEqual(await loadMcpConfig({ path: alias, required: true }, {}), {
 		servers: [],
-		issues: [],
 	});
 	const directoryAlias = join(f.root, "directory-alias");
 	await symlink(f.root, directoryAlias);
@@ -459,7 +536,7 @@ test("selected user config follows ordinary file and symlink permissions", async
 			{ path: join(directoryAlias, "mcp.json"), required: true },
 			{},
 		),
-		{ servers: [], issues: [] },
+		{ servers: [] },
 	);
 	await assert.rejects(
 		loadMcpConfig({ path: f.root, required: true }, {}),
