@@ -52,6 +52,11 @@ export function getOAuthGuidance(name: string, error: unknown) {
 	return `${action[failure]}, then restart pid-acp`;
 }
 
+export function getMissingGrantGuidance(name: string, error: unknown) {
+	if (error instanceof McpOAuthAuthorizationRequiredError)
+		return getOAuthGuidance(name, error);
+}
+
 function hasUsableRegistration(client: McpOAuthState["clientInformation"]) {
 	if (!client || typeof client !== "object") return false;
 	const { client_id, client_secret } = client;

@@ -19,7 +19,11 @@ import {
 	type McpServerEntry,
 	type McpServerConfig,
 } from "./mcp-config.js";
-import { getOAuthGuidance, createPiMcpAuthProvider } from "./mcp-oauth.js";
+import {
+	createPiMcpAuthProvider,
+	getMissingGrantGuidance,
+	getOAuthGuidance,
+} from "./mcp-oauth.js";
 import { convertMcpResult, describeMcpTool } from "./mcp-tools.js";
 
 function createUnavailableError(
@@ -55,7 +59,7 @@ type ConnectionState = {
 };
 
 export class McpServer {
-	private readonly entry: McpServerEntry;
+	private entry: McpServerEntry;
 	private readonly authProvider?: McpAuthProvider;
 	private readonly connections = new Map<ConversationId, ConnectionState>();
 	private readonly isStopping: () => boolean;
@@ -91,6 +95,18 @@ export class McpServer {
 	}
 
 	async discover(cwd: string) {
+		try {
+			// Only a missing local grant disables the server, not a remote challenge.
+			await this.authProvider?.token();
+		} catch (error) {
+			const guidance = getMissingGrantGuidance(this.config.name, error);
+			if (!guidance) throw error;
+			this.entry = {
+				...this.entry,
+				disabledReason: `Server disabled: ${guidance}.`,
+			};
+			return;
+		}
 		const client = this.createClient(cwd);
 		try {
 			await this.connect(client, cwd);

@@ -19,7 +19,6 @@ export type McpRegistration = {
 
 export class McpAdapter {
 	private readonly servers: McpServer[];
-	private readonly activeServers: McpServer[];
 	private stopped = false;
 	private closing?: Promise<void>;
 
@@ -27,7 +26,10 @@ export class McpAdapter {
 		this.servers = servers.map(
 			(entry) => new McpServer(entry, oauthFile, () => this.stopped),
 		);
-		this.activeServers = this.servers.filter((server) => server.enabled);
+	}
+
+	private get activeServers() {
+		return this.servers.filter((server) => server.enabled);
 	}
 
 	get enabled() {
@@ -42,6 +44,7 @@ export class McpAdapter {
 			const { name, description } = server.config;
 			try {
 				const descriptors = await server.discover(cwd);
+				if (!descriptors) continue;
 				tools.push(...this.createTools(server, descriptors, taken));
 				namespaces.push({
 					name: mcpNamespace(name),
@@ -108,7 +111,7 @@ export class McpAdapter {
 
 	private async release() {
 		const results = await Promise.allSettled(
-			this.activeServers.map((server) => server.close()),
+			this.servers.map((server) => server.close()),
 		);
 		for (const result of results)
 			if (result.status === "rejected") throw result.reason;

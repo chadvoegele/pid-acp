@@ -16,7 +16,10 @@ const respond: FauxResponseFactory = async (transcript) => {
 	const declarations = system.flatMap((message) => message.toolsAdded ?? []);
 	assert.ok(declarations.some((tool) => tool.name === "codemode"));
 	assert.ok(declarations.every((tool) => !tool.name.startsWith("mcp__")));
-	assert.doesNotMatch(JSON.stringify(system), /fixture-token|PRIVATE_/);
+	const systemText = JSON.stringify(system);
+	assert.doesNotMatch(systemText, /fixture-token|PRIVATE_/);
+	if (process.env.PID_TEST_MCP_STATUS)
+		assert.ok(systemText.includes(process.env.PID_TEST_MCP_STATUS));
 	const last = transcript.messages.findLast(
 		(message) => message.role !== "system",
 	);

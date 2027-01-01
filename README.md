@@ -54,6 +54,11 @@ PID_ACP_PROVIDERS=/provider.mts PID_ACP_MODEL=example-model node dist/main.js
 | `PID_ACP_SESSIONS_DIR` | Absolute directory for persistent sessions. |
 | `PID_ACP_SOCKET_PATH` | Absolute Unix socket path; unset uses stdio. |
 
+An OAuth MCP server without a renewable Pi grant is disabled at startup. Other
+servers stay available. The MCP status gives sign-in instructions: stop all
+refreshers, run `pi mcp login <server-name>` as the service user, then restart
+pid-acp.
+
 ### Providers
 
 Each trusted module default-exports one Pi AI provider. To load more than one, set `PID_ACP_PROVIDERS='["/provider.mts","/other.mts"]'`. For duplicate provider IDs, the last module wins.

@@ -164,8 +164,11 @@ stderr without copying it to diagnostics. Disclose only the connection's canonic
 as a root; roots are not a sandbox. Query tools only when advertised; pi-mcp owns
 pagination and response checks. Temporary discovery uses launch cwd; configure an
 absolute server cwd when needed. Execution-client setup uses native conversation
-cwd. Connect during owned setup, not tool calls or attachment load. Startup
-discovery failure aborts launch. Later execution-client setup failures leave native
+cwd. Connect during owned setup, not tool calls or attachment load. Before
+connecting, disable OAuth servers that lack a renewable Pi grant for the lifetime
+of the process. Omit their tools and namespaces, keep healthy servers available,
+and show redacted Pi login and restart guidance in MCP status. Other startup
+discovery failures abort launch. Later execution-client setup failures leave native
 tools and healthy connections usable; render sanitized status in the prompt.
 
 This first milestone assumes **stable connections and identical, stable tool
@@ -283,7 +286,8 @@ live model tests opt-in.
 - Native integrations use real disposable transports to cover async discovery and
   single registry composition, lazy execution clients, no implicit setup from calls,
   ignored list-change notifications and healthy siblings surviving execution-client
-  setup failures. Startup discovery failures abort launch and close temporary clients.
+  setup failures. A missing OAuth grant disables only that server at startup.
+  Other startup discovery failures abort launch and close temporary clients.
 - Real stdio/local HTTP production ACP exercises pagination, progress/idle timeout,
   cancellation, upstream response resumption, disconnected calls without new setup
   or mutation replay, two-conversation

@@ -19,6 +19,7 @@ import {
 	startMcpOAuthFixture,
 } from "./helpers/mcp-oauth-fixture.ts";
 import { persistenceFixture } from "./helpers/persistence.ts";
+import { socketFixture } from "./helpers/socket-client.ts";
 
 const piBinary = process.env.PID_ACP_TEST_PI;
 const exec = promisify(execFile);
@@ -183,15 +184,42 @@ for (const status of [307, 308]) {
 	});
 }
 
-test("missing, legacy and nonrenewable grants fail before dispatch with login guidance; malformed or incompatible state fails closed", async (t) => {
+const disabledGrantStatus =
+	"Server disabled: OAuth sign-in required; stop all refreshers and run `pi mcp login project-docs` as the service user, then restart pid-acp.";
+
+async function assertDisabledGrant(
+	f: Awaited<ReturnType<typeof setup>>,
+	adapter: McpAdapter,
+) {
+	assert.deepEqual(await adapter.discover(f.cwd), {
+		tools: [],
+		namespaces: [],
+	});
+	const id = 1 as ConversationId;
+	await adapter.prepare(id, f.cwd);
+	assert.deepEqual(adapter.getStatus(id), [
+		{ name, description: "", status: disabledGrantStatus },
+	]);
+}
+
+test("startup disables missing, legacy and nonrenewable grants before dispatch until restart", async (t) => {
+	const f = await setup(t);
+	const missing = await f.createAdapter();
+	await assertDisabledGrant(f, missing);
+	await f.write({ [f.http.url]: f.state });
+	await assertDisabledGrant(f, await f.createAdapter());
+	await f.seed({ tokens: { ...f.state.tokens, refresh_token: undefined } });
+	await assertDisabledGrant(f, await f.createAdapter());
+	await f.seed();
+	await assertDisabledGrant(f, missing);
+	assert.equal(f.http.requests.length, 0);
+	const restarted = await f.createAdapter();
+	assert.equal((await restarted.discover(f.cwd)).tools.length, 1);
+});
+
+test("malformed or incompatible OAuth state still aborts startup", async (t) => {
 	const f = await setup(t);
 	const adapter = await f.createAdapter();
-	const login = safeFailure(/pi mcp login project-docs.*restart pid-acp/);
-	await assert.rejects(adapter.discover(f.cwd), login);
-	await f.write({ [f.http.url]: f.state });
-	await assert.rejects(adapter.discover(f.cwd), login);
-	await f.seed({ tokens: { ...f.state.tokens, refresh_token: undefined } });
-	await assert.rejects(adapter.discover(f.cwd), login);
 	for (const client_id of [clientId, "other-public-client"]) {
 		await f.seed({ clientInformation: { ...registeredClient, client_id } });
 		await assert.rejects(
@@ -230,9 +258,8 @@ test("missing, legacy and nonrenewable grants fail before dispatch with login gu
 	assert.equal(f.http.requests.length, 0);
 });
 
-test("missing or unusable dynamic registration fails before any request with login guidance", async (t) => {
+test("missing or unusable dynamic registration disables the server before any request", async (t) => {
 	const f = await setup(t, "dynamic");
-	const adapter = await f.createAdapter();
 	for (const clientInformation of [
 		undefined,
 		null,
@@ -247,12 +274,7 @@ test("missing or unusable dynamic registration fails before any request with log
 		{ ...registeredClient, redirect_uris: null },
 	]) {
 		await f.seed({ clientInformation });
-		await assert.rejects(
-			adapter.discover(f.cwd),
-			safeFailure(
-				/stop all refreshers.*pi mcp login project-docs.*restart pid-acp/,
-			),
-		);
+		await assertDisabledGrant(f, await f.createAdapter());
 	}
 	assert.equal(f.http.requests.length, 0);
 	assert.equal(f.http.registrations, 0);
@@ -295,12 +317,50 @@ for (const rejection of [
 		if (rejection !== "invalid_grant") assert.equal(saved.discovery, undefined);
 		assert.equal(saved.codeVerifier, pending.codeVerifier);
 		assert.equal(saved.oauthState, pending.oauthState);
-		await assert.rejects(adapter.discover(f.cwd), login);
+		await assertDisabledGrant(f, await f.createAdapter());
 		assert.equal(f.http.counts.refreshes, 1);
 		assert.equal(f.http.registrations, 0);
 		assert.equal(rediscovery, 0);
 	});
 }
+
+test("socket startup reports an ungranted OAuth server and serves healthy tools", {
+	timeout: 10_000,
+}, async (t) => {
+	const f = await setup(t);
+	const socket = await socketFixture(t);
+	const healthy = await startMcpHttpFixture();
+	t.after(() => healthy.close());
+	await writeFile(
+		f.path,
+		JSON.stringify({
+			mcpServers: { [name]: f.entry, static: { url: healthy.url } },
+		}),
+	);
+	const host = socket.launch({
+		...f.env,
+		PID_ACP_PROVIDERS: resolve("tests/helpers/mcp-provider.ts"),
+		PID_TEST_MCP_STATUS: `${name}: ${disabledGrantStatus}`,
+	});
+	await host.wait("listening");
+	const client = await socket.connect();
+	const id = await client.newSession();
+	const prompt = JSON.stringify({
+		name: "codemode",
+		args: { code: "text(await tools.mcp__static__value({}));" },
+	});
+	assert.equal((await client.prompt(id, prompt)).stopReason, "end_turn");
+	assert.ok(
+		healthy.requests.some(({ message }) => message.method === "tools/call"),
+	);
+	await client.waitForText("structuredContent");
+	assert.equal(f.http.requests.length, 0);
+	client.close();
+	host.child.kill("SIGTERM");
+	assert.deepEqual(await host.exited, [0, null]);
+	assert.equal(host.stdout, "");
+	assert.doesNotMatch(host.stderr + client.text(), privateOAuthMarker);
+});
 
 test("conversation setup keeps healthy servers usable and retains a safe OAuth failure", async (t) => {
 	const f = await setup(t);
